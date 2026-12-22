@@ -216,6 +216,7 @@ HARNESS = r'''
 #include <algorithm>
 #include <cassert>
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/desktop/ac_desktop_link_preload_policy.h"
 #include "ardia/desktop/ac_desktop_memory_policy.h"
 #include "ardia/linux/ac_linux_hand_off_launch.h"
 #include "ardia/linux/ac_linux_launch_config.h"
@@ -233,6 +234,7 @@ void SetLinuxHandOffLaunch(std::string data_dir, std::vector<std::string> launch
 int main(int argc, char** argv) {
   assert(argc >= 4);
   const std::string scenario = argv[1];
+  const std::string link_preload = "," + ardia::desktop_link_preload::Feature();
   const std::string_view example_experiment = "example";
   auto* command = base::CommandLine::ForCurrentProcess();
   const bool raw_mode = scenario == "app-library-data-dir" || scenario.starts_with("launch-args") ||
@@ -314,7 +316,7 @@ int main(int argc, char** argv) {
     assert(expected_enabled != nullptr);
     assert(command->GetSwitchValueASCII("disable-features") == std::string(expected_disabled) + allocator_defaults);
     assert(command->SwitchCount("disable-features") == 1);
-    assert(command->GetSwitchValueASCII("enable-features") == std::string(expected_enabled));
+    assert(command->GetSwitchValueASCII("enable-features") == std::string(expected_enabled) + link_preload);
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "test-cast-sink") {
     assert(ardiacore::TestFlag("mediaRouteProvider"));
@@ -356,14 +358,14 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush");
+           "Canvas2dDeferredFlush" + link_preload);
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "qualified-features") {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug.A:V8ConcurrentSparkplugMaxThreads/2,"
            "*V8ConcurrentMaglevHighPriorityThreads,"
            "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush");
+           "Canvas2dDeferredFlush" + link_preload);
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -376,8 +378,8 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "Example,V8ConcurrentSparkplug<Trial,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
-           "WebUICodeCache");
+           "Canvas2dDeferredFlush" + link_preload +
+               ",BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "disable-features", "HardwareMediaKeyHandling");
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -581,11 +583,14 @@ fn main() {
               '--js-flags=--no-memory-reducer'], False, caches[1:], '--no-memory-reducer'),
             (['--disable-features=Other,ProcessPerSiteUpToMainFrameThreshold'], False, caches, reducer),
             (['--process-per-site'], True, caches, reducer),
+            (['--disable-features=AutoSpeculationRules'], False, caches, reducer),
         ]:
             outputs = {'macOS': subprocess.check_output([rust, *args], text=True),
                        'Linux': self.run_case('memory', *args).stdout}
             for mode in ('Hosted', 'WebUI'):
                 outputs['Windows ' + mode] = subprocess.check_output([windows, mode, *args], text=True)
+            link_rules = {f for output in outputs.values() for f in re.findall(r'AutoSpeculationRules:[^,\s]*', output)}
+            self.assertEqual(len(link_rules), int('--disable-features=AutoSpeculationRules' not in args))
             for platform, output in outputs.items():
                 with self.subTest(platform=platform, args=args):
                     switches = output.splitlines()
@@ -601,6 +606,8 @@ fn main() {
                         or (platform == 'macOS' and sys.platform in ('darwin', 'win32'))
                     )
                     self.assertEqual(enabled.count('Canvas2dDeferredFlush'), int(canvas))
+                    self.assertEqual([f for f in enabled if f.startswith('AutoSpeculationRules')],
+                                     [] if '--disable-features=AutoSpeculationRules' in args else list(link_rules))
                     self.assertNotIn('ProcessPerSiteUpToMainFrameThreshold',
                                      [re.split(r'[<:.]', f.lstrip('*'), maxsplit=1)[0] for f in enabled])
                     lists = [s.split('=', 1)[1] for s in switches if s.startswith('--disable-features=')]

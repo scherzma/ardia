@@ -89,6 +89,12 @@ app path (named after the React Native app it first loaded), taken with `--ardia
 the launcher, is the one every GPUI install uses.
 The bullets below that name the React Native app describe what it did, for an upgrade from it.
 
+- With Settings › Profiles › Preload pages on, a link to the same site loads when the pointer rests on it, so the click
+  shows a page that is already there. The rule is Chromium's `AutoSpeculationRules`, turned on at launch from
+  `ac_desktop_link_preload_policy.h` (Linux shares it, the Mac has the same rule in `launch/link_preload.rs`). It leaves
+  out links that may do something when fetched: signing out, deleting, voting, carts, downloads and links the page marks
+  as actions. Its value can't hold a space, because Chromium never decodes an escaped one there and drops the whole rule.
+  `--disable-features=AutoSpeculationRules` turns it off.
 - Features the engine turns off at launch (`AddLaunchSwitches` in `scripts/windows/engine/src/ardia/win/main.cc`,
   appended to any `--disable-features` the launcher passed, which a launcher's `--enable-features` can't undo):
   `SettingsGlowupJourneys` (engine `windows-engine-20261117-9`, #2326), and in a hidden instance (`ARDIA_BACKGROUND=1`)
