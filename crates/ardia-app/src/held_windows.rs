@@ -501,6 +501,22 @@ mod tests {
     }
 
     #[test]
+    fn a_private_launch_never_stays_running_without_windows() {
+        let launch = Launch::after(false, |store| {
+            let patch =
+                ardia_state::settings::SettingsPatch::new().set("keepReadyWithoutWindows", true);
+            let from_sync = false;
+            store
+                .dispatch(Action::UpdateSettings { patch, from_sync })
+                .unwrap();
+        });
+        launch.close_private();
+        assert!(!launch.app.stays_ready_without_windows());
+        launch.app.show_held_windows();
+        assert!(launch.app.stays_ready_without_windows());
+    }
+
+    #[test]
     fn a_second_private_launch_keeps_them_held_and_a_plain_one_shows_them() {
         let normal = ardia_engine::LinkActivation::Normal;
         let launch = Launch::private(false);

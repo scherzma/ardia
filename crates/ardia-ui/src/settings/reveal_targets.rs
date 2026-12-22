@@ -57,6 +57,7 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         | When::Framed
         | When::NewTabPage => "appearance.minimalismMode",
         When::NeverCleansUp => "tabs.cleanUp",
+        When::QuitsWithLastWindow => "general.windowsAndTabs",
         When::SharedDownloads | When::SeparateDownloads => "general.separateDownloadFolders",
         When::KeptSites | When::MemorySaver => "advanced.memorySaver",
         When::Calendar => "automations.calendarAccess",

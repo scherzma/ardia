@@ -167,6 +167,7 @@ pub enum When {
     NeverCleansUp,
     NotDefaultBrowser,
     LoginItems,
+    QuitsWithLastWindow,
     SharedDownloads,
     SeparateDownloads,
     KeptSites,
@@ -260,6 +261,7 @@ impl Row {
             When::WebKitOffered | When::AutomaticEngine | When::WebKitInUse => system.webkit,
             When::NotDefaultBrowser => system.default_browser.is_some(),
             When::LoginItems => system.login_items,
+            When::QuitsWithLastWindow => !ardia_state::platform::Platform::current().is_mac(),
             When::CalendarSource | When::Calendar => system.calendar_source,
             When::AppIcons => system.app_icons,
             When::WindowButtons => crate::window::caption_buttons::style_choosable(
@@ -309,7 +311,7 @@ impl Row {
         use ardia_state::model::TabLayout;
         use ardia_state::settings::{
             AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabCommandBar,
-            NewTabOpens, TabSwitcherOrder,
+            NewTabOpens, OnLaunch, TabSwitcherOrder,
         };
         let top = system
             .top_tabs
@@ -357,6 +359,7 @@ impl Row {
             When::RecentTabs => settings.tab_switcher_order == TabSwitcherOrder::Recent,
             When::NeverCleansUp => settings.clean_up_inactive_tabs_after_minutes.is_none(),
             When::NotDefaultBrowser => system.default_browser == Some(false),
+            When::QuitsWithLastWindow => settings.on_launch() == OnLaunch::KeepWindowsAndTabs,
             When::SharedDownloads => !settings.separate_download_folders,
             When::KeptSites => settings.memory_saver || settings.busy_tab_warnings,
             When::MemorySaver => settings.memory_saver,
@@ -666,6 +669,10 @@ pub const ROWS: &[Row] = &[
     row("general.windowsAndTabs", General, "Startup and quitting", "When Ardia quits", Control::Custom(C::RestoreSession))
         .says("What you see the next time you open it. Keep tabs unloaded opens a new tab and loads the others only when you click them. Closed windows stay in History › Recently Closed.")
         .keys("restore session reopen preserve tabs start fresh windows and tabs launch startup keep tabs unloaded asleep sleeping"),
+    row("general.keepReadyWithoutWindows", General, "Startup and quitting", "Keep Ardia ready", Toggle("keepReadyWithoutWindows"))
+        .says("After you close the last window, Ardia keeps running and loads the page you left, so the next window opens faster. Uses memory until you quit Ardia.")
+        .keys("background run in background startup boost faster start fast launch cold start preload keep running close last window")
+        .when(When::QuitsWithLastWindow, "Choose Keep windows and tabs to use this"),
     row("general.askBefore", General, "Startup and quitting", "Ask before", Checklist(ASK_BEFORE))
         .says("Ardia asks before doing any of these.")
         .keys("quit confirm cmd q last window exit warn before quitting close window warn before closing a window with multiple tabs close tab warn before closing last tab in a profile close group folder accidentally warn before closing a tab group warn before moving tabs between profiles warn last tab move tab"),

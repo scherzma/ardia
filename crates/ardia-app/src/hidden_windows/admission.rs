@@ -2,6 +2,7 @@
 pub enum Purpose {
     Offscreen,
     Blocker,
+    Ready,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

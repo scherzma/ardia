@@ -13,7 +13,7 @@ use ardia_ui::{Confirmation, HostCommand, HostTabView, UiHost, UtilityWindowKind
 use futures::channel::oneshot::Receiver;
 use gpui::AnyWindowHandle;
 
-use super::{AppCoordinator, PAGE_DRAW_STATE_SCRIPT, ShellEffect, platform, top_app};
+use super::{AppCoordinator, PAGE_DRAW_STATE_SCRIPT, PagesPlaced, ShellEffect, platform, top_app};
 
 fn plugin_route(
     v3: Option<&Arc<crate::plugins::v3::Manager>>,
@@ -264,30 +264,13 @@ impl UiHost for AppCoordinator {
         } else {
             Vec::new()
         };
-        let mut bridge = self.bridge.lock();
-        let same_holes = bridge
-            .page_holes
-            .get(&window)
-            .map_or(holes.is_empty(), |known| known == &holes);
-        let known = bridge.page_slots.get(&window);
-        if known == Some(&frames) && same_holes {
-            return;
-        }
-        let same_tabs = known.is_some_and(|known| {
-            known
-                .iter()
-                .map(|(tab, _)| tab)
-                .eq(frames.iter().map(|(tab, _)| tab))
-        });
-        bridge.page_slots.insert(window.clone(), frames);
-        if holes.is_empty() {
-            bridge.page_holes.remove(&window);
-        } else {
-            bridge.page_holes.insert(window.clone(), holes);
-        }
-        drop(bridge);
-        let settled = same_tabs && same_holes && !self.dirty.load(Ordering::Acquire);
-        if !(settled && self.move_placed_pages(&window)) {
+        let placed = self.bridge.lock().place_pages(&window, frames, holes);
+        let only_moved = match placed {
+            PagesPlaced::AsBefore => return,
+            PagesPlaced::Moved => !self.dirty.load(Ordering::Acquire),
+            PagesPlaced::Changed => false,
+        };
+        if !(only_moved && self.move_placed_pages(&window)) {
             self.mark_dirty();
         }
     }
@@ -1419,6 +1402,7 @@ impl UiHost for AppCoordinator {
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle) {
         crate::telemetry_events::mark_first_window();
         self.post(|c| c.release_approval_notices());
+        self.drop_unclaimed_ready_page();
         {
             let mut bridge = self.bridge.lock();
             bridge.gpui_requested.remove(&window_id);

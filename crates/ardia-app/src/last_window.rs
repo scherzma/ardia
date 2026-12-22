@@ -82,14 +82,19 @@ impl AppCoordinator {
     }
 
     pub(crate) fn quit_if_no_window_is_left(&self) {
+        let state = self.shown_state();
+        let downloading = self.downloads_in_progress();
         if self.is_shutting_down()
-            || !quits_without_windows(
-                &self.shown_state(),
-                self.config().background,
-                self.downloads_in_progress(),
-            )
+            || !quits_without_windows(&state, false, downloading)
             || self.hold_quit_for_undecided_links()
         {
+            return;
+        }
+        if self.stays_ready_without_windows() {
+            self.ready_next_page();
+            return;
+        }
+        if !quits_without_windows(&state, self.config().background, downloading) {
             return;
         }
         log::info!("the last window closed, so Ardia quits");

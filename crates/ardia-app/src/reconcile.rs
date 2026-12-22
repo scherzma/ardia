@@ -20,6 +20,7 @@ use ardia_ui::UtilityWindowKind;
 use serde_json::{Value, json};
 
 use crate::coordinator::{AppCoordinator, Applied, HostedWindow, ShellEffect};
+use crate::ready_page::Claim;
 use placement::{Placement, Refusal, Refused, Slot};
 
 const PROFILE_ATTEMPTS: u32 = 3;
@@ -1046,7 +1047,7 @@ impl AppCoordinator {
         }
     }
 
-    fn retry_busy_adoption(&self) {
+    pub(crate) fn retry_busy_adoption(&self) {
         if std::mem::replace(&mut self.bridge.lock().busy_adoption_retry, true) {
             return;
         }
@@ -2231,6 +2232,11 @@ impl AppCoordinator {
         }
         let listed = state.tab(tab.as_str())?;
         let profile = self.resolve_profile(&listed.profile_id)?;
+        match self.claim_ready_page(listed, window, engine_window, engine) {
+            Claim::Taken(ready) => return Some(ready),
+            Claim::Wait => return None,
+            Claim::Nothing => {}
+        }
         let restore = listed
             .page
             .pending_restore()
@@ -2522,7 +2528,7 @@ impl AppCoordinator {
         }
     }
 
-    fn tag_for_restore(
+    pub(crate) fn tag_for_restore(
         &self,
         tab: &TabId,
         engine_tab: EngineTabId,
@@ -2570,6 +2576,25 @@ impl AppCoordinator {
     ) {
         let seen = (seen.tab_id > 0).then_some(seen);
         self.bind_tab_with(tab, engine_tab, window, None, seen, page);
+    }
+
+    pub(crate) fn bind_ready_tab(
+        &self,
+        tab: &TabId,
+        engine_tab: EngineTabId,
+        window: &WindowId,
+        info: &ardia_engine::TabInfo,
+    ) {
+        let page = PageUpdate {
+            url: (!info.url.is_empty()).then(|| info.url.clone()),
+            title: (!info.title.is_empty()).then(|| info.title.clone()),
+            loading: Some(info.loading),
+            can_go_back: Some(info.can_go_back),
+            can_go_forward: Some(info.can_go_forward),
+            ..PageUpdate::default()
+        };
+        self.bind_tab_seen(tab, engine_tab, window, info, page);
+        self.replay_unbound_commits(engine_tab);
     }
 
     pub(crate) fn bind_tab_in(

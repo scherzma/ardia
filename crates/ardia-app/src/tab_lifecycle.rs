@@ -323,13 +323,14 @@ fn battery_saver_reply_counter<E>(on: bool, reply: &Result<Value, E>) -> Option<
     }
 }
 
+pub(crate) fn spares_power_or_memory(system: &SystemState) -> bool {
+    system.on_battery || system.low_power_mode || system.memory_pressure != MemoryPressure::Normal
+}
+
 pub fn recent_reload_count(system: &SystemState) -> usize {
-    let busy = system.on_battery
-        || system.low_power_mode
-        || system.memory_pressure != MemoryPressure::Normal;
     let installed_gib = (system.physical_memory as f64 / GIB).ceil();
     match () {
-        _ if busy => 0,
+        _ if spares_power_or_memory(system) => 0,
         _ if installed_gib >= 32.0 => 4,
         _ if installed_gib >= 16.0 => 3,
         _ if installed_gib >= 8.0 => 1,
@@ -397,7 +398,7 @@ pub fn shown_or_mounted(
     shown
 }
 
-fn is_web_page(url: &str) -> bool {
+pub(crate) fn is_web_page(url: &str) -> bool {
     url.get(..7)
         .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
         || url
@@ -1611,7 +1612,7 @@ impl AppCoordinator {
         self.lifecycle_tick_at(system, sampled_busy, ardia_state::store::now_ms());
     }
 
-    fn lifecycle_tick_at(
+    pub(crate) fn lifecycle_tick_at(
         &self,
         system: SystemState,
         sampled_busy: Option<BusyWarning>,
@@ -1633,17 +1634,26 @@ impl AppCoordinator {
                 .map(|tab| tab.id.clone())
                 .collect::<HashSet<TabId>>()
         });
-        let pressure_rose = {
+        let (pressure_rose, shortage_over) = {
             let mut bridge = self.bridge.lock();
             let book = &mut bridge.lifecycle;
-            book.system = Some(system);
+            let was_short = book
+                .system
+                .replace(system)
+                .is_some_and(|before| spares_power_or_memory(&before));
             if let Some(playing) = playing {
                 book.note_audible(playing, now);
             }
             book.forget_missing(&state, now);
             let before = std::mem::replace(&mut book.last_pressure, system.memory_pressure);
-            system.memory_pressure.severity() > before.severity()
+            (
+                system.memory_pressure.severity() > before.severity(),
+                was_short && !spares_power_or_memory(&system),
+            )
         };
+        if shortage_over {
+            self.ready_next_page_after_a_shortage();
+        }
         if pressure_rose {
             log::info!(
                 "memory pressure is {}, so hidden tabs sleep sooner",
@@ -1652,6 +1662,7 @@ impl AppCoordinator {
             if let Some(field) = pressure_field(system.memory_pressure) {
                 ardia_telemetry::counts::count(field);
             }
+            self.drop_ready_page();
             self.schedule_memory_trim();
         }
         self.update_battery_saver(true, false);
