@@ -30,6 +30,7 @@ pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
 pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
 pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_USER + 11;
 pub(crate) const WM_GPUI_ATTACHED_QUIT: u32 = WM_USER + 12;
+pub(crate) const WM_GPUI_HOST_TURN: u32 = WM_USER + 13;
 
 pub(crate) const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
@@ -127,8 +128,20 @@ impl WindowsWindowInner {
             WM_MOVE => self.handle_move_msg(handle, lparam),
             WM_SIZE => self.handle_size_msg(handle, wparam, lparam),
             WM_GETMINMAXINFO => self.handle_get_min_max_info_msg(lparam),
-            WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => self.handle_size_move_loop(handle),
-            WM_EXITSIZEMOVE | WM_EXITMENULOOP => self.handle_size_move_loop_exit(handle),
+            WM_ENTERSIZEMOVE => {
+                crate::fast::size_move::entered(
+                    handle,
+                    self.platform_window_handle,
+                    self.validation_number,
+                );
+                self.handle_size_move_loop(handle)
+            }
+            WM_EXITSIZEMOVE => {
+                crate::fast::size_move::exited(handle);
+                self.handle_size_move_loop_exit(handle)
+            }
+            WM_ENTERMENULOOP => self.handle_size_move_loop(handle),
+            WM_EXITMENULOOP => self.handle_size_move_loop_exit(handle),
             WM_TIMER => self.handle_timer_msg(handle, wparam),
             WM_NCCALCSIZE => self.handle_calc_client_size(handle, wparam, lparam),
             WM_DPICHANGED => self.handle_dpi_changed_msg(handle, wparam, lparam),
@@ -293,6 +306,9 @@ impl WindowsWindowInner {
         self.handle_size_change(new_size, scale_factor, true);
         if restored {
             self.draw_window(handle, true);
+        } else if crate::fast::size_move::draws_on_size(handle) {
+            // A power or background frame limit would leave the old size on screen.
+            self.present_window(handle, false, true);
         }
         Some(0)
     }
@@ -379,6 +395,7 @@ impl WindowsWindowInner {
         self.state.window_icon.forget_taskbar(handle);
         self.native_views.detach_all(handle);
         crate::fast::teardown::on_destroy(&self.state.fast_teardown, handle);
+        crate::fast::size_move::exited(handle);
         let callback = { self.state.callbacks.close.take() };
         // Re-enable parent window if this was a modal dialog
         if let Some(parent_hwnd) = self.parent_hwnd {
@@ -1541,6 +1558,15 @@ impl WindowsWindowInner {
 
     #[inline]
     fn draw_window(&self, handle: HWND, force_render: bool) -> Option<isize> {
+        self.present_window(handle, force_render, force_render)
+    }
+
+    fn present_window(
+        &self,
+        handle: HWND,
+        force_render: bool,
+        require_presentation: bool,
+    ) -> Option<isize> {
         if unsafe { IsIconic(handle) }.as_bool() {
             return None;
         }
@@ -1581,7 +1607,7 @@ impl WindowsWindowInner {
             |(at, source)| (Some(at), source),
         );
         request_frame(RequestFrameOptions {
-            require_presentation: force_render,
+            require_presentation: require_presentation || force_render,
             force_render,
             signal_at,
             signal_source,

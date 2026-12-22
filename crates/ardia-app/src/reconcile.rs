@@ -1,4 +1,5 @@
 mod handover;
+mod moved;
 mod placement;
 mod reload;
 mod service_profile;
@@ -5388,6 +5389,59 @@ mod tests {
                 pip(false);
                 assert!(take().is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn a_placed_page_takes_its_new_size_without_waiting_for_a_pump() {
+        let _scope = ControlScope::isolated();
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let h = SlotApp::build(backend, false);
+            h.slots(Vec::new());
+            let sized = |width: f64| Rect::new(240.0, 45.0, width, 560.0);
+            let report = |tabs: &[&TabId], width: f64| {
+                let frames = tabs
+                    .iter()
+                    .map(|tab| ((*tab).clone(), sized(width)))
+                    .collect();
+                h.app.page_slots(h.window.clone(), frames, Vec::new());
+            };
+            let shown = || {
+                let shows = h.show_calls();
+                (shows.len(), shows[shows.len() - 1]["width"].clone())
+            };
+            let (before, _) = shown();
+            let runs = h.app.reconcile_runs();
+            for step in 1..=5 {
+                let width = 700.0 + 10.0 * step as f64;
+                report(&[&h.tab], width);
+                assert_eq!(shown(), (before + step, json!(width)), "{backend:?}");
+            }
+            h.pump_all();
+            assert_eq!(h.app.reconcile_runs(), runs, "{backend:?}");
+            assert_eq!(shown().0, before + 5, "{backend:?}");
+
+            h.fail_next_show("busy");
+            report(&[&h.tab], 800.0);
+            assert!(h.app.has_pending_work(), "{backend:?}");
+            h.wait_until(|h| !h.has_retry() && !h.app.has_pending_work());
+            assert_eq!(shown().1, json!(800.0), "{backend:?}");
+
+            h.app.require_reconcile();
+            let (waiting, _) = shown();
+            report(&[&h.tab], 810.0);
+            assert_eq!(shown().0, waiting, "{backend:?}");
+            h.pump_all();
+            assert_eq!(shown(), (waiting + 1, json!(810.0)), "{backend:?}");
+
+            report(&[], 0.0);
+            assert_eq!(shown().0, waiting + 1, "{backend:?}");
+            assert!(h.app.has_pending_work(), "{backend:?}");
+            h.pump_all();
+            report(&[&h.tab], 820.0);
+            assert!(h.app.has_pending_work(), "{backend:?}");
+            h.pump_all();
+            assert_eq!(shown().1, json!(820.0), "{backend:?}");
         }
     }
 

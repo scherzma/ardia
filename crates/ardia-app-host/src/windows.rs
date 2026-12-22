@@ -7,7 +7,10 @@ pub(super) use ardia_engine::windows::from_api;
 pub(super) struct Host;
 
 pub(super) fn attach(_: &ArdiaEngineApi) -> anyhow::Result<(gpui::Application, Host)> {
-    let app = gpui_platform::attached_windows_application(ardia_app::hosted_desktop::request_quit)?;
+    let app = gpui_platform::attached_windows_application(
+        ardia_app::hosted_desktop::request_quit,
+        ardia_engine::windows::run_waiting_work,
+    )?;
     Ok((app, Host))
 }
 

@@ -129,15 +129,22 @@ mod windows_host {
             .expect("the page slot check");
 
         let quit_requested = Rc::new(Cell::new(false));
+        let host_turns = Rc::new(Cell::new(0));
         let platform: Rc<dyn Platform> = Rc::new(
-            WindowsPlatform::new_attached({
-                let quit_requested = quit_requested.clone();
-                move || quit_requested.set(true)
-            })
+            WindowsPlatform::new_attached(
+                {
+                    let quit_requested = quit_requested.clone();
+                    move || quit_requested.set(true)
+                },
+                {
+                    let host_turns = host_turns.clone();
+                    move || host_turns.set(host_turns.get() + 1)
+                },
+            )
             .expect("an attached Windows platform"),
         );
         assert!(
-            WindowsPlatform::new_attached(|| {}).is_err(),
+            WindowsPlatform::new_attached(|| {}, || {}).is_err(),
             "a thread runs one attached platform"
         );
         let launched = Rc::new(Cell::new(false));
@@ -153,6 +160,7 @@ mod windows_host {
         );
 
         foreground_tasks_run_from_the_host_loop(&platform);
+        a_window_being_sized_draws_each_size_and_gives_the_host_turns(&platform, &host_turns);
         let page = create_page();
         page_follows_the_scene_and_takes_routed_input(&platform, page, 1);
         page_survives_its_window(&platform, page);
@@ -160,7 +168,7 @@ mod windows_host {
         gpui_draws_over_pages(&platform);
         quit_asks_the_host(&platform, &quit_requested);
         drop(platform);
-        let next = WindowsPlatform::new_attached(|| {});
+        let next = WindowsPlatform::new_attached(|| {}, || {});
         assert!(
             next.is_ok(),
             "a dropped attached platform frees its thread for another"
@@ -194,8 +202,9 @@ mod windows_host {
     }
 
     fn dropping_an_attached_platform_cancels_dialogs_and_destroys_no_window() {
-        let platform: Rc<dyn Platform> =
-            Rc::new(WindowsPlatform::new_attached(|| {}).expect("an attached Windows platform"));
+        let platform: Rc<dyn Platform> = Rc::new(
+            WindowsPlatform::new_attached(|| {}, || {}).expect("an attached Windows platform"),
+        );
         platform.run(Box::new(|| {}));
         let (window, hwnd) = open_window(&platform, 3);
         pump_until(
@@ -269,7 +278,7 @@ mod windows_host {
 
     fn a_page_slot_follows_layout_takes_focus_and_leaves_reserved_keys() {
         let application =
-            gpui_platform::attached_windows_application(|| {}).expect("an attached app");
+            gpui_platform::attached_windows_application(|| {}, || {}).expect("an attached app");
         let handle = application.run_embedded(|_| {});
         let page = create_page();
         let reserved = Rc::new(Cell::new(0));
@@ -465,10 +474,13 @@ mod windows_host {
 
     fn an_attached_application_runs_embedded() {
         let quit_requested = Rc::new(Cell::new(false));
-        let application = gpui_platform::attached_windows_application({
-            let quit_requested = quit_requested.clone();
-            move || quit_requested.set(true)
-        })
+        let application = gpui_platform::attached_windows_application(
+            {
+                let quit_requested = quit_requested.clone();
+                move || quit_requested.set(true)
+            },
+            || {},
+        )
         .expect("an attached Windows application");
         let launched = Rc::new(Cell::new(false));
         let handle = application.run_embedded({
@@ -535,6 +547,75 @@ mod windows_host {
             || ran.get(),
             "a foreground task to run from the host's loop",
         );
+    }
+
+    fn a_window_being_sized_draws_each_size_and_gives_the_host_turns(
+        platform: &Rc<dyn Platform>,
+        host_turns: &Rc<Cell<usize>>,
+    ) {
+        let (window, hwnd) = open_window(platform, 9);
+        let drawn = Rc::new(Cell::new(0));
+        let required = Rc::new(Cell::new(false));
+        window.on_request_frame(Box::new({
+            let drawn = drawn.clone();
+            let required = required.clone();
+            move |options| {
+                drawn.set(drawn.get() + 1);
+                required.set(options.require_presentation);
+            }
+        }));
+        pump_for(Duration::from_millis(100));
+        let size_to = |width: i32| unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                width,
+                500,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .expect("a new size");
+        };
+        let frames_while = |act: &dyn Fn()| {
+            let before = drawn.get();
+            act();
+            drawn.get() - before
+        };
+
+        assert_eq!(
+            frames_while(&|| size_to(700)),
+            0,
+            "a size set outside Windows' loop waits for its paint"
+        );
+        pump_for(Duration::from_millis(50));
+        assert_eq!(host_turns.get(), 0, "the host runs its own loop until then");
+
+        unsafe { SendMessageW(hwnd, WM_ENTERSIZEMOVE, None, None) };
+        for width in [710, 720, 730] {
+            assert_eq!(
+                frames_while(&|| size_to(width)),
+                1,
+                "each size is drawn before its message returns"
+            );
+            assert!(required.get(), "no frame limit holds a new size back");
+        }
+        pump_until(|| host_turns.get() >= 5, "the host to get turns");
+        unsafe { SendMessageW(hwnd, WM_EXITSIZEMOVE, None, None) };
+        let after = host_turns.get();
+        pump_for(Duration::from_millis(50));
+        assert_eq!(host_turns.get(), after, "the host has its loop back");
+        assert_eq!(frames_while(&|| size_to(740)), 0);
+
+        unsafe { SendMessageW(hwnd, WM_ENTERSIZEMOVE, None, None) };
+        drop(window);
+        pump_until(
+            || !unsafe { IsWindow(Some(hwnd)) }.as_bool(),
+            "the window to close while it is being sized",
+        );
+        let after = host_turns.get();
+        pump_for(Duration::from_millis(50));
+        assert_eq!(host_turns.get(), after, "a closed window ends the turns");
     }
 
     fn window_params() -> WindowParams {

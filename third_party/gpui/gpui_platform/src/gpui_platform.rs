@@ -44,8 +44,9 @@ pub use gpui_windows::{
 #[cfg(target_os = "windows")]
 pub fn attached_windows_application(
     request_host_quit: impl Fn() + 'static,
+    host_turn: impl Fn() + 'static,
 ) -> anyhow::Result<gpui::Application> {
-    let platform = gpui_windows::WindowsPlatform::new_attached(request_host_quit)?;
+    let platform = gpui_windows::WindowsPlatform::new_attached(request_host_quit, host_turn)?;
     Ok(gpui::Application::with_platform(Rc::new(platform)))
 }
 

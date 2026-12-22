@@ -237,7 +237,10 @@ impl Drop for PowerRequest {
 }
 
 impl WindowsPlatform {
-    pub fn new_attached(request_host_quit: impl Fn() + 'static) -> Result<Self> {
+    pub fn new_attached(
+        request_host_quit: impl Fn() + 'static,
+        host_turn: impl Fn() + 'static,
+    ) -> Result<Self> {
         let already_attached =
             ATTACHED_PLATFORM.with(|attached| attached.borrow().upgrade().is_some());
         if already_attached {
@@ -247,6 +250,7 @@ impl WindowsPlatform {
         }
         let platform = Self::new(false)?;
         *platform.inner.host_quit.borrow_mut() = Some(Rc::new(request_host_quit));
+        crate::fast::size_move::set_host_turn(Some(Rc::new(host_turn)));
         ATTACHED_PLATFORM.with(|attached| *attached.borrow_mut() = Rc::downgrade(&platform.inner));
         Ok(platform)
     }
@@ -1471,6 +1475,10 @@ impl WindowsPlatformInner {
                 )
             }
             WM_TIMER => crate::fast::app_borrow::handle_timer(self, wparam),
+            WM_GPUI_HOST_TURN if wparam.0 == self.validation_number => {
+                crate::fast::size_move::host_turn(handle);
+                Some(0)
+            }
             WM_POWERBROADCAST => self.handle_power_broadcast(wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change(handle),
             WM_QUERYENDSESSION => Some(1),
@@ -1810,6 +1818,7 @@ impl Drop for WindowsPlatform {
     fn drop(&mut self) {
         if self.is_attached() {
             self.retire_attached_windows();
+            crate::fast::size_move::set_host_turn(None);
             ATTACHED_PLATFORM.with(|attached| {
                 let mut attached = attached.borrow_mut();
                 if attached.ptr_eq(&Rc::downgrade(&self.inner)) {

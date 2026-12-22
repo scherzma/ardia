@@ -269,17 +269,27 @@ impl UiHost for AppCoordinator {
             .page_holes
             .get(&window)
             .map_or(holes.is_empty(), |known| known == &holes);
-        if bridge.page_slots.get(&window) == Some(&frames) && same_holes {
+        let known = bridge.page_slots.get(&window);
+        if known == Some(&frames) && same_holes {
             return;
         }
+        let same_tabs = known.is_some_and(|known| {
+            known
+                .iter()
+                .map(|(tab, _)| tab)
+                .eq(frames.iter().map(|(tab, _)| tab))
+        });
         bridge.page_slots.insert(window.clone(), frames);
         if holes.is_empty() {
             bridge.page_holes.remove(&window);
         } else {
-            bridge.page_holes.insert(window, holes);
+            bridge.page_holes.insert(window.clone(), holes);
         }
         drop(bridge);
-        self.mark_dirty();
+        let settled = same_tabs && same_holes && !self.dirty.load(Ordering::Acquire);
+        if !(settled && self.move_placed_pages(&window)) {
+            self.mark_dirty();
+        }
     }
 
     fn set_mounted_viewports(&self, window: WindowId, mut tabs: Vec<TabId>) {

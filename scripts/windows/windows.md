@@ -197,6 +197,13 @@ The bullets below that name the React Native app describe what it did, for an up
   into the holes. While a modal the app shows is open (a confirm, a prompt, a file or folder picker), the page windows its
   window owns are disabled and enabled again when it closes, so a click on the page cannot raise it over the dialog. A press in the page counts
   as a press outside every popover of its window.
+- Windows moves and resizes a window in a loop of its own, inside the window's `WM_SYSCOMMAND`, and Chromium runs none
+  of its tasks in there. A page then took the first size of a drag and no other until the drag ended: its next size
+  waits for an answer to the last one, and that answer is a task. `ParentProcedure` in `engine/src/ardia/win/host.cc`
+  allows Chromium's tasks for that loop (`ScopedAllowApplicationTasksInNativeNestedLoop`), as Chromium does for its own
+  windows, and `engine/tests/size_move_tasks.test.mjs` checks it. The app does the same from its side for engines built
+  before that: `fast/size_move.rs` in `third_party/gpui/gpui_windows` gives the engine a turn every 4 ms while the loop
+  runs, and draws the window from `WM_SIZE`, since the loop takes mouse input before `WM_PAINT`.
 - Native modals (confirm and alert, the prompt, the open, save and folder pickers; `NativeDialogs.h`, `SaveDialog.h`)
   run on a thread of their own (`ModalThread.h` `RunModal`, a COM STA thread), never on the UI thread. The app shares
   that thread with Chromium's browser UI, and Chromium runs none of its own tasks inside a native modal loop, so a
