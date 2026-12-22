@@ -7746,6 +7746,26 @@ mod tests {
     fn a_desktop_tab_switch_shows_the_new_page_where_the_old_one_was_before_the_next_ui_frame() {
         for backend in [EngineBackend::Linux, EngineBackend::Windows] {
             let h = SlotApp::build(backend, false);
+            let others = h
+                .app
+                .store()
+                .snapshot()
+                .tabs
+                .keys()
+                .filter(|tab| **tab != h.tab)
+                .cloned()
+                .collect::<Vec<_>>();
+            assert!(
+                !others.is_empty(),
+                "the window starts with a tab of its own"
+            );
+            h.app
+                .dispatch_action(Action::CloseTabs {
+                    tabs: others,
+                    last_closes_window: false,
+                })
+                .unwrap();
+            h.pump_all();
             let menu = PageHole::new(Rect::new(300.0, 200.0, 240.0, 320.0), 12.0);
             h.slots(vec![menu]);
             let first = h.show_calls()[0]["key"].clone();
@@ -7771,7 +7791,8 @@ mod tests {
             assert_eq!(shows.len(), 2, "{backend:?}: {shows:?}");
             assert_eq!(shows[0]["key"], first);
             assert_eq!(shows[0]["visible"], json!(false));
-            assert_ne!(shows[1]["key"], first);
+            let leaving = shows[1]["key"].clone();
+            assert_ne!(leaving, first);
             assert_eq!(shows[1]["visible"], json!(true));
             assert_eq!(shows[1]["width"], json!(h.frame.width));
             assert_eq!(
@@ -7795,9 +7816,14 @@ mod tests {
                 })
                 .unwrap();
             h.pump_all();
-            let shows = h.show_calls();
-            assert_eq!(shows.last().unwrap()["key"], first, "{backend:?}");
-            assert_eq!(shows.last().unwrap()["visible"], json!(true), "{backend:?}");
+            let on_screen = h.show_calls().iter().fold(leaving, |shown, call| {
+                match call["visible"] == json!(true) {
+                    true => call["key"].clone(),
+                    false if call["key"] == shown => Value::Null,
+                    false => shown,
+                }
+            });
+            assert_eq!(on_screen, first, "{backend:?}");
 
             h.slots(Vec::new());
             open("ardia://history");
