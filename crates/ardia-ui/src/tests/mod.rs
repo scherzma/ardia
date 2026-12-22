@@ -136,6 +136,7 @@ mod reduced_motion;
 mod report_sheet;
 mod root_frames;
 mod row_double_click_targets;
+mod row_gap_clicks;
 mod selected_glow;
 mod settings_app_icon_preview;
 mod settings_card_press;

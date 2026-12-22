@@ -16,7 +16,12 @@ fn with_room(browser: &Browser, cx: &mut TestAppContext) {
         .expect("the window is open");
 }
 
-fn carry(browser: &Browser, cx: &mut TestAppContext, from: Bounds<Pixels>, stops: [Point<Pixels>; 2]) {
+fn carry(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    from: Bounds<Pixels>,
+    stops: [Point<Pixels>; 2],
+) {
     let step = |cx: &mut TestAppContext, at: Point<Pixels>| {
         let mut visual = browser.visual(cx);
         visual.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
@@ -43,7 +48,10 @@ fn carry(browser: &Browser, cx: &mut TestAppContext, from: Bounds<Pixels>, stops
         );
         seen.push(drawn.origin - stop);
     }
-    assert_eq!(seen[0], seen[1], "the tab keeps its place under the pointer");
+    assert_eq!(
+        seen[0], seen[1],
+        "the tab keeps its place under the pointer"
+    );
     step(cx, start);
     assert_eq!(browser.bounds(cx, CARRIED), None);
     step(cx, stops[0]);
@@ -52,7 +60,11 @@ fn carry(browser: &Browser, cx: &mut TestAppContext, from: Bounds<Pixels>, stops
         .visual(cx)
         .simulate_mouse_up(stops[0], MouseButton::Left, Modifiers::none());
     browser.redraw(cx);
-    assert_eq!(browser.bounds(cx, CARRIED), None, "a drop puts the tab away");
+    assert_eq!(
+        browser.bounds(cx, CARRIED),
+        None,
+        "a drop puts the tab away"
+    );
 }
 
 fn outside(browser: &Browser, cx: &mut TestAppContext) -> [Point<Pixels>; 2] {
