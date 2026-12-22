@@ -300,11 +300,14 @@ pub struct Placement {
 
 fn windows_captions_right() -> bool {
     #[cfg(test)]
-    if let Some(value) = WINDOWS_CAPTIONS_RIGHT_FOR_TESTS.with(Cell::get) {
-        return value;
+    return WINDOWS_CAPTIONS_RIGHT_FOR_TESTS
+        .with(Cell::get)
+        .unwrap_or(false);
+    #[cfg(not(test))]
+    {
+        static RIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *RIGHT.get_or_init(|| std::env::var("ARDIA_WINDOWS_CAPTIONS_RIGHT").as_deref() != Ok("0"))
     }
-    static RIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *RIGHT.get_or_init(|| std::env::var("ARDIA_WINDOWS_CAPTIONS_RIGHT").as_deref() == Ok("1"))
 }
 
 #[cfg(test)]
@@ -510,7 +513,7 @@ pub fn metrics_of(platform: Platform, frame: WindowFrame) -> Metrics {
 }
 
 pub fn caption_metrics_of(platform: Platform) -> Metrics {
-    if platform == Platform::Linux {
+    if platform == Platform::Linux || (platform == Platform::Windows && windows_captions_right()) {
         LINUX_METRICS
     } else {
         CAPTION_METRICS

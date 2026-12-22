@@ -278,6 +278,35 @@ fn pick(
     }
 }
 
+fn gap_reach(c: &Chrome, tab: &Tab, defer_pick: bool, above: bool) -> AnyElement {
+    let gap = sidebar::row_gap();
+    let upper = (gap / 2.0).floor();
+    let (name, reach) = if above {
+        ("row-gap-above", upper)
+    } else {
+        ("row-gap-below", gap - upper)
+    };
+    div()
+        .id(row_id(name, tab.id.as_str()))
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(px(reach))
+        .map(|this| {
+            if above {
+                this.top(px(-reach))
+            } else {
+                this.bottom(px(-reach))
+            }
+        })
+        .on_mouse_down(MouseButton::Left, pick(c, tab, defer_pick))
+        .when(defer_pick, |this| this.on_click(pick_on_click(c, tab)))
+        .on_mouse_up(MouseButton::Left, |_, _, _| {
+            crate::press_telemetry::note_press_released()
+        })
+        .into_any_element()
+}
+
 fn menu(
     c: &Chrome,
     tab: &Tab,
@@ -1113,6 +1142,8 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
             crate::press_telemetry::note_press_released()
         })
         .when(defer_pick, |row| row.on_click(pick_on_click(c, tab)))
+        .child(gap_reach(c, tab, defer_pick, true))
+        .child(gap_reach(c, tab, defer_pick, false))
         .on_mouse_down(MouseButton::Right, menu(c, tab))
         .on_mouse_down(MouseButton::Middle, middle_press(c, tab))
         .on_mouse_up(MouseButton::Middle, middle_release(c, tab))
