@@ -943,7 +943,7 @@ impl AppCoordinator {
                 bridge.page_holes.get(window).cloned().unwrap_or_default(),
             )
         };
-        let (frames, holes) = handover::hand_over(state, window, live, frames, holes);
+        let (frames, holes, taken_over) = handover::hand_over(state, window, live, frames, holes);
         let wanted: HashMap<_, _> = frames
             .into_iter()
             .filter_map(|(tab, frame)| {
@@ -957,6 +957,9 @@ impl AppCoordinator {
             .filter(|tab| !wanted.contains_key(tab))
             .copied()
             .collect();
+        let _hold = handover::held_frame(taken_over, &gone, &placed)
+            .zip(crate::host_window::native_handle(self, window))
+            .map(|(frame, owner)| crate::page_hold::PageHold::begin(owner, frame));
         for tab in gone {
             let Some(placement) = placed.get_mut(&tab) else {
                 continue;

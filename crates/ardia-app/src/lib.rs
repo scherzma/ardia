@@ -149,6 +149,7 @@ mod mac_switcher_keys;
 pub use platform::os_secrets;
 pub mod page_actions;
 mod page_first;
+mod page_hold;
 pub mod page_icons;
 #[cfg(windows)]
 pub mod page_inert;
