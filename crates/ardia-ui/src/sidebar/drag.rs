@@ -88,6 +88,7 @@ impl FoldedHead {
     }
 }
 
+mod carried_tab;
 mod cross_window;
 mod drop_hooks;
 mod edge_glow;
@@ -97,6 +98,7 @@ mod row_spots;
 #[cfg(test)]
 mod table_reuse_tests;
 mod window_tables;
+pub use carried_tab::carried_tab;
 pub use cross_window::track_cross_window;
 mod tile_landing;
 use drop_hooks::{drop_event, in_a_group};
@@ -4559,6 +4561,10 @@ impl Render for GhostView {
             tile: look.tile.value(now),
         });
         with_drag(&ghost.window, |s| s.grip.face = face);
+        let window_id = ardia_state::WindowId::new(ghost.window.as_str());
+        if crate::sidebar::strip_drag::carried_out(&window_id).is_some() {
+            return div();
+        }
         if page_hover.is_over() {
             let shown = self.card.progress(now).filter(|_| !page_hover.is_target());
             return div().children(shown.map(|progress| {
