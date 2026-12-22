@@ -1,3 +1,4 @@
+mod handover;
 mod placement;
 mod reload;
 mod service_profile;
@@ -927,6 +928,7 @@ impl AppCoordinator {
 
     fn reconcile_page_slots(
         &self,
+        state: &BrowserState,
         window: &WindowId,
         engine_window: EngineWindowId,
         live: &[(TabId, EngineTabId)],
@@ -941,6 +943,7 @@ impl AppCoordinator {
                 bridge.page_holes.get(window).cloned().unwrap_or_default(),
             )
         };
+        let (frames, holes) = handover::hand_over(state, window, live, frames, holes);
         let wanted: HashMap<_, _> = frames
             .into_iter()
             .filter_map(|(tab, frame)| {
@@ -1274,7 +1277,7 @@ impl AppCoordinator {
         }
         let app_owned = engine.app_owns_windows();
         if app_owned {
-            self.reconcile_page_slots(&window.id, engine_window, &live, engine.as_ref());
+            self.reconcile_page_slots(state, &window.id, engine_window, &live, engine.as_ref());
         }
         let active = window
             .active_tab()
@@ -7655,6 +7658,67 @@ mod tests {
             None,
             "a closing window takes no New Tab even when it is the only one"
         );
+    }
+
+    #[test]
+    fn a_desktop_tab_switch_shows_the_new_page_where_the_old_one_was_before_the_next_ui_frame() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let h = SlotApp::build(backend, false);
+            let menu = PageHole::new(Rect::new(300.0, 200.0, 240.0, 320.0), 12.0);
+            h.slots(vec![menu]);
+            let first = h.show_calls()[0]["key"].clone();
+            let open = |url: &str| {
+                h.transport.calls.lock().clear();
+                let tab = h
+                    .app
+                    .dispatch_action(Action::NewTab {
+                        window: h.window.clone(),
+                        tab: ardia_state::actions::NewTab {
+                            url: Some(url.into()),
+                            ..Default::default()
+                        },
+                    })
+                    .unwrap()
+                    .tab
+                    .unwrap();
+                h.pump_all();
+                tab
+            };
+            let second = open("https://second.test/");
+            let shows = h.show_calls();
+            assert_eq!(shows.len(), 2, "{backend:?}: {shows:?}");
+            assert_eq!(shows[0]["key"], first);
+            assert_eq!(shows[0]["visible"], json!(false));
+            assert_ne!(shows[1]["key"], first);
+            assert_eq!(shows[1]["visible"], json!(true));
+            assert_eq!(shows[1]["width"], json!(h.frame.width));
+            assert_eq!(
+                shows[1]["holes"],
+                json!([[300.0, 200.0, 240.0, 320.0, 12.0]])
+            );
+
+            h.transport.calls.lock().clear();
+            h.app.page_slots(
+                h.window.clone(),
+                vec![(second.clone(), h.frame)],
+                vec![(second.clone(), menu)],
+            );
+            h.pump_all();
+            assert_eq!(h.show_calls(), Vec::<Value>::new(), "{backend:?}");
+
+            h.app.dispatch_action(Action::CloseTab { tab: second }).unwrap();
+            h.pump_all();
+            let shows = h.show_calls();
+            assert_eq!(shows.last().unwrap()["key"], first, "{backend:?}");
+            assert_eq!(shows.last().unwrap()["visible"], json!(true), "{backend:?}");
+
+            h.slots(Vec::new());
+            open("ardia://settings");
+            assert!(
+                h.show_calls().iter().all(|show| show["visible"] == json!(false)),
+                "{backend:?}: a page Ardia draws itself never gets a web page over it"
+            );
+        }
     }
 
     #[test]
