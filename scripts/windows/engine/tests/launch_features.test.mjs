@@ -54,6 +54,17 @@ test("every Windows browser launch path merges the V8 high-priority thread featu
   assert.match(body(main, "void AddFeatures("), /launch_features::Merged\(/, "feature switches merge instead of appending repeats");
 });
 
+test("Windows pages rest while other windows cover them, except in a hidden instance and under the WebUI shell", () => {
+  const main = read("../src/ardia/win/main.cc");
+  const host = body(main, "void AddLaunchSwitches(");
+  const hidden = host.slice(host.indexOf("if (IsBackgroundLaunch()) {"));
+  const hiddenBlock = hidden.slice(0, hidden.indexOf("\n  }\n"));
+  const disables = /AddFeatures\(command_line, switches::kDisableFeatures,\s*"[^"]*CalculateNativeWinOcclusion[^"]*"\)/;
+  assert.match(hiddenBlock, disables, "a hidden instance sits below every window and still has to draw");
+  assert.doesNotMatch(host.replace(hiddenBlock, ""), /CalculateNativeWinOcclusion/, "a normal launch leaves occlusion tracking on");
+  assert.match(body(main, "void BeforeWebUIChromeMain("), disables, "the WebUI shell's own window covers its page");
+});
+
 test("macOS, Linux and Windows each disable MemoryMeasurementInFreezingPolicy by default while honoring explicit enables", () => {
   const feature = "MemoryMeasurementInFreezingPolicy";
   const mac = read("../../../../crates/ardia-engine/src/launch.rs");
