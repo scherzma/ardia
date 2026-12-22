@@ -35,17 +35,19 @@ fn a_themes_layout_hides_the_sidebar_parts_it_names(cx: &mut TestAppContext) {
     browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Blue));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "new-tab-row").is_some());
-    assert!(browser.bounds(cx, "profile-indicator").is_some());
+    let profile = |cx: &mut TestAppContext| {
+        browser
+            .bounds(cx, "profile-indicator")
+            .or_else(|| browser.bounds(cx, "profile-indicator-icon"))
+    };
+    assert!(profile(cx).is_some());
     let _look = wear(serde_json::json!({"layout": {"hide": ["newTab", "profile"]}}));
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "new-tab-row").is_none(),
         "the New Tab row stayed"
     );
-    assert!(
-        browser.bounds(cx, "profile-indicator").is_none(),
-        "the profile name stayed"
-    );
+    assert!(profile(cx).is_none(), "the profile name stayed");
 }
 
 #[gpui::test]

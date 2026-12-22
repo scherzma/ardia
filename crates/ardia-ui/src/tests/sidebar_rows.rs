@@ -718,6 +718,23 @@ fn sidebar_field_load_fill_and_drop_pinning_zones(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_tab_dropped_over_the_window_buttons_in_the_sidebar_still_becomes_a_tile(
+    cx: &mut TestAppContext,
+) {
+    use crate::window::caption_buttons::draw_as;
+    draw_as(Some(ardia_state::shortcuts::Platform::Windows));
+    let b = H::open(cx);
+    b.set1(cx, "addressBar", "toolbar");
+    let tab = b.new_tab(cx, "https://b.test/");
+    b.settle_rows(cx);
+    let (row, button) = (b.row(cx, &tab), b.rect(cx, "caption-maximize"));
+    let shown = b.drag_probe(cx, row.center(), button.center(), "pin-slot-zone");
+    let tile = b.is_tile(&tab);
+    draw_as(None);
+    assert!(shown && tile);
+}
+
+#[gpui::test]
 fn glow_room_above_docked_tile_and_dragging_tile_into_list_unpins_it(cx: &mut TestAppContext) {
     let b = H::open(cx);
     let tab = b.one_docked_tile(cx);

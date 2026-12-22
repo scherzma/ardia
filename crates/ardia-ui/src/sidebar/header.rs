@@ -182,6 +182,32 @@ fn mac_indicator_overhang() -> f32 {
     (mac_lights_end() - INDICATOR_X).max(0.0)
 }
 
+fn buttons_overhang(c: &Chrome) -> f32 {
+    crate::window::caption_buttons::leading_overhang(
+        crate::window::caption_buttons::platform(),
+        crate::window::caption_buttons::Spot::DiaSidebar,
+        c.layout.window_frame,
+    )
+}
+
+pub fn wide_buttons_fit(c: &Chrome) -> bool {
+    if crate::window::caption_buttons::platform() != Platform::Windows {
+        return true;
+    }
+    let profile = if indicator_wanted(c) && !ardia_theme::theme_look::hides("profile") {
+        INDICATOR_ICON_WIDTH + DOWNLOADS_GAP
+    } else {
+        0.0
+    };
+    let downloads = if reserve_downloads_space(c) {
+        DOWNLOADS_SIZE + DOWNLOADS_GAP
+    } else {
+        0.0
+    };
+    INDICATOR_X + buttons_overhang(c) + profile + downloads + HEADER_RIGHT
+        <= c.layout.sidebar_width + 0.01
+}
+
 fn dia_leading_overhang(c: &Chrome) -> f32 {
     if crate::window::caption_buttons::platform() == Platform::Mac {
         if c.layout.trailing {
@@ -194,11 +220,10 @@ fn dia_leading_overhang(c: &Chrome) -> f32 {
     {
         return sidebar::INSET - INDICATOR_X;
     }
-    crate::window::caption_buttons::leading_overhang(
-        crate::window::caption_buttons::platform(),
-        crate::window::caption_buttons::Spot::DiaSidebar,
-        c.layout.window_frame,
-    )
+    if !wide_buttons_fit(c) {
+        return 0.0;
+    }
+    buttons_overhang(c)
 }
 
 fn menu_in_caption_row(c: &Chrome) -> bool {
@@ -234,7 +259,10 @@ fn lights_y(c: &Chrome) -> f32 {
     if c.layout.sidebar_shows_address() {
         arc_row_y(c)
     } else {
-        lights::center(c.layout.frame.inset, c.state.settings.compact_toolbar)[1]
+        crate::window::caption_buttons::sidebar_row_y(
+            crate::window::caption_buttons::platform(),
+            lights::center(c.layout.frame.inset, c.state.settings.compact_toolbar)[1],
+        )
     }
 }
 

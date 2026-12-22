@@ -795,7 +795,9 @@ fn show_profiles_menu_opens_under_the_profile_button(cx: &mut TestAppContext) {
                 .set("tabLayout", layout),
         );
         browser.redraw(cx);
-        let button = browser.drawn(cx, "profile-indicator");
+        let button = browser
+            .bounds(cx, "profile-indicator")
+            .unwrap_or_else(|| browser.drawn(cx, "profile-indicator-icon"));
         browser.run(cx, "openProfileMenu");
         browser.redraw(cx);
         let menu = browser.drawn(cx, "context-menu");

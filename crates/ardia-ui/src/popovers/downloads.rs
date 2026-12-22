@@ -613,7 +613,11 @@ pub(crate) fn button_rect_in(
     let [corner_room, centre] = crate::sidebar::header_room::corner_over_peek(layout)
         .unwrap_or_else(|| {
             let [_, y] = ardia_theme::layout::lights::center(layout.frame.inset, compact);
-            [0.0, y]
+            let platform = crate::window::caption_buttons::platform();
+            [
+                0.0,
+                crate::window::caption_buttons::sidebar_row_y(platform, y),
+            ]
         });
     Some(Rect::new(
         sidebar.x + sidebar.w - HEADER_RIGHT - corner_room - size,

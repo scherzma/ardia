@@ -300,14 +300,11 @@ pub struct Placement {
 
 fn windows_captions_right() -> bool {
     #[cfg(test)]
-    return WINDOWS_CAPTIONS_RIGHT_FOR_TESTS
-        .with(Cell::get)
-        .unwrap_or(false);
-    #[cfg(not(test))]
-    {
-        static RIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *RIGHT.get_or_init(|| std::env::var("ARDIA_WINDOWS_CAPTIONS_RIGHT").as_deref() != Ok("0"))
+    if let Some(value) = WINDOWS_CAPTIONS_RIGHT_FOR_TESTS.with(Cell::get) {
+        return value;
     }
+    static RIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RIGHT.get_or_init(|| std::env::var("ARDIA_WINDOWS_CAPTIONS_RIGHT").as_deref() == Ok("1"))
 }
 
 #[cfg(test)]
@@ -495,6 +492,15 @@ pub const LINUX_METRICS: Metrics = Metrics {
     radius: 7.0,
 };
 
+pub const SIDEBAR_ROW_METRICS: Metrics = Metrics {
+    button: ardia_theme::tokens::icon_button::TOOLBAR.box_size,
+    height: ardia_theme::tokens::icon_button::TOOLBAR.box_size,
+    pitch: ardia_theme::layout::toolbar::BUTTON_PITCH,
+    lead: 0.0,
+    glyph: ardia_theme::tokens::icon_button::TOOLBAR.glyph,
+    radius: ardia_theme::tokens::radius::TOOLBAR,
+};
+
 pub const LIGHT_METRICS: Metrics = Metrics {
     button: LIGHT,
     height: LIGHT,
@@ -528,8 +534,27 @@ pub fn spot_metrics(frame: WindowFrame) -> Metrics {
     metrics_of(platform(), frame)
 }
 
+fn row_metrics(platform: Platform, spot: Spot, frame: WindowFrame) -> Metrics {
+    if platform == Platform::Windows && spot == Spot::DiaSidebar {
+        SIDEBAR_ROW_METRICS
+    } else {
+        metrics_of(platform, frame)
+    }
+}
+
+pub fn sidebar_row_y(platform: Platform, y: f32) -> f32 {
+    if platform == Platform::Windows {
+        y.min(ardia_theme::layout::lights::ARC_CENTER[1])
+    } else {
+        y
+    }
+}
+
 pub fn control_center(first_light: [f32; 2], index: usize, frame: WindowFrame) -> [f32; 2] {
-    let row = spot_metrics(frame);
+    center_in_row(first_light, index, spot_metrics(frame))
+}
+
+fn center_in_row(first_light: [f32; 2], index: usize, row: Metrics) -> [f32; 2] {
     [
         first_light[0] - row.lead + index as f32 * row.pitch,
         first_light[1],
@@ -751,6 +776,17 @@ pub fn inked_caption_button(
     m: Metrics,
     close_with: CloseWith,
 ) -> AnyElement {
+    caption_button_over(control, center, ink, m, close_with, true)
+}
+
+fn caption_button_over(
+    control: Control,
+    center: [f32; 2],
+    ink: CaptionInk,
+    m: Metrics,
+    close_with: CloseWith,
+    covers_what_is_below: bool,
+) -> AnyElement {
     let selector = control.selector();
     let close = control == Control::Close;
     let (hover, pressed) = if close {
@@ -775,7 +811,7 @@ pub fn inked_caption_button(
     .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
         press_caption(control, &pressed_with, window, cx)
     })
-    .occlude();
+    .when(covers_what_is_below, |button| button.occlude());
     let button = match control.area() {
         Some(area) => button.window_control_area(area),
         None => button,
@@ -959,11 +995,12 @@ pub fn controls_on_screen(
         let m = if count == 1 && platform == Platform::Linux {
             caption_metrics_of(platform)
         } else {
-            spot_metrics(frame)
+            row_metrics(platform, spot, frame)
         };
+        let row = row_metrics(platform, spot, frame);
         inside(
-            control_center(first_light, 0, frame),
-            control_center(first_light, count - 1, frame),
+            center_in_row(first_light, 0, row),
+            center_in_row(first_light, count - 1, row),
             m,
         )
     };
@@ -990,7 +1027,8 @@ pub fn row_end_first(first_light: [f32; 2], sidebar_width: f32, count: usize) ->
 }
 
 pub fn leading_overhang(platform: Platform, spot: Spot, frame: WindowFrame) -> f32 {
-    if platform != Platform::Linux {
+    let wide_row = platform == Platform::Windows && spot == Spot::DiaSidebar;
+    if platform != Platform::Linux && !wide_row {
         return 0.0;
     }
     let placed = placement(platform, spot, false, frame);
@@ -998,7 +1036,7 @@ pub fn leading_overhang(platform: Platform, spot: Spot, frame: WindowFrame) -> f
     if count == 0 || placed.caption_row || lights(&placed.spot) {
         return 0.0;
     }
-    let m = metrics_of(platform, frame);
+    let m = row_metrics(platform, spot, frame);
     let row_right = -m.lead + (count - 1) as f32 * m.pitch + m.button / 2.0;
     let lights_right = (CAPTION_COUNT - 1) as f32 * LIGHT_PITCH + LIGHT / 2.0;
     (row_right - lights_right).max(0.0)
@@ -1329,7 +1367,13 @@ pub fn window_controls(
     let Some(first) = c.layout.controls else {
         return Vec::new();
     };
-    let first = [first[0] - origin[0], first[1] - origin[1]];
+    let y = first[1] - origin[1];
+    let y = if Spot::of(c.layout) == Spot::DiaSidebar {
+        sidebar_row_y(platform, y)
+    } else {
+        y
+    };
+    let first = [first[0] - origin[0], y];
     window_controls_at(c, first, platform, maximized, frame, origin, window, cx)
 }
 
@@ -1344,9 +1388,15 @@ pub fn window_controls_at(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let placed = placement(platform, Spot::of(c.layout), maximized, frame);
+    let spot = Spot::of(c.layout);
+    let placed = placement(platform, spot, maximized, frame);
     let row_end = row_end_controls(c, first, placed.row_end, origin, window, cx);
-    draw_controls(c, first, placed.spot, frame, origin, window, cx)
+    let row = if crate::sidebar::header::wide_buttons_fit(c) {
+        row_metrics(platform, spot, frame)
+    } else {
+        metrics_of(platform, frame)
+    };
+    draw_controls(c, first, placed.spot, row, origin, window, cx)
         .into_iter()
         .chain(row_end)
         .collect()
@@ -1421,7 +1471,7 @@ pub fn strip_peek_window_controls(
             frame,
             crate::window::caption_fit::corner_holds_captions(c, platform),
         ),
-        frame,
+        spot_metrics(frame),
         origin,
         window,
         cx,
@@ -1441,21 +1491,29 @@ fn draw_controls(
     c: &Chrome,
     first: [f32; 2],
     shown: Vec<Control>,
-    frame: WindowFrame,
+    row: Metrics,
     origin: [f32; 2],
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
+    let m = if row == LIGHT_METRICS {
+        caption_metrics_of(platform())
+    } else {
+        row
+    };
     shown
         .into_iter()
         .enumerate()
         .map(|(index, control)| {
-            let center = control_center(first, index, frame);
+            let center = center_in_row(first, index, row);
+            let close = closes_the_browser_window(c);
             if control == Control::Menu {
-                let m = caption_metrics_of(platform());
                 menu_control(c, m, center, origin, window, cx)
+            } else if control.is_light() {
+                traffic_light(control, center, c.p.dark, close)
             } else {
-                caption_button(control, center, c.p, closes_the_browser_window(c))
+                let ink = CaptionInk::of_palette(c.p);
+                caption_button_over(control, center, ink, m, close, !cx.has_active_drag())
             }
         })
         .collect()
@@ -1463,6 +1521,35 @@ fn draw_controls(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_buttons_in_the_sidebar_row_match_the_toolbar_and_stand_over_the_tab_icons() {
+        let row = row_metrics(Platform::Windows, Spot::DiaSidebar, WindowFrame::OWN);
+        let toolbar = ardia_theme::tokens::icon_button::TOOLBAR;
+        assert_eq!((row.button, row.glyph), (toolbar.box_size, toolbar.glyph));
+        let first = ardia_theme::layout::lights::CENTER;
+        assert_eq!(center_in_row(first, 0, row), first);
+        let last = center_in_row(first, MOST_CONTROLS - 1, row)[0] + row.button / 2.0;
+        assert!(last <= ardia_theme::layout::SIDEBAR_MIN_WIDTH, "{last}");
+        assert_eq!(
+            row_metrics(Platform::Windows, Spot::ArcSidebar, WindowFrame::OWN),
+            CAPTION_METRICS,
+            "a row shared with the navigation buttons has no room for more"
+        );
+        let above = sidebar_row_y(Platform::Windows, first[1]) - row.height / 2.0;
+        let beside = first[0] - row.button / 2.0;
+        assert!(
+            (above - beside).abs() <= 1.0,
+            "{above} above, {beside} beside"
+        );
+        assert_eq!(sidebar_row_y(Platform::Mac, first[1]), first[1]);
+        let lights_right = (CAPTION_COUNT - 1) as f32 * LIGHT_PITCH + LIGHT / 2.0;
+        assert_eq!(
+            lights_right + leading_overhang(Platform::Windows, Spot::DiaSidebar, WindowFrame::OWN),
+            last - first[0],
+            "what follows in the row starts after the buttons"
+        );
+    }
+
     use super::*;
     use ardia_theme::layout::lights;
 
@@ -1856,10 +1943,12 @@ mod tests {
             0.0
         );
         set_style(WindowButtons::Native);
-        assert_eq!(
-            leading_overhang(Platform::Windows, Spot::DiaSidebar, WindowFrame::OWN),
-            0.0
-        );
+        for spot in [Spot::ArcSidebar, Spot::Strip] {
+            assert_eq!(
+                leading_overhang(Platform::Windows, spot, WindowFrame::OWN),
+                0.0
+            );
+        }
     }
 
     #[test]
