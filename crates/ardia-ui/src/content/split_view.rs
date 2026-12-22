@@ -20,18 +20,18 @@ pub use crate::content::held_viewport::{
 };
 use crate::msg::Msg;
 use crate::primitives::controls::EmptyDrag;
-use crate::primitives::icons::{Icon, icon};
+use crate::primitives::icons::Icon;
 use crate::primitives::pane_frame::{PaneFrame, pane_card_in_page};
-use crate::primitives::tokens::space;
 use crate::window::chrome::{Chrome, TabDrag};
 use crate::window::layout::Rect;
-use crate::window::page_overlays::{HudShape, NOTICE_HEIGHT, hud_plate};
 
 mod motion;
+mod preview;
 #[cfg(test)]
 pub(crate) use motion::moving as split_moving;
 pub use motion::{DROP_PREVIEW_FADE, LandingPresence};
 pub(crate) use motion::{animates, note_whole, settle};
+pub(super) use preview::drop_preview;
 
 pub const MIN_PANE: f64 = 0.12;
 pub const MIN_PANE_POINTS: f32 = 220.0;
@@ -782,7 +782,7 @@ pub fn drop_actions(dragged: &TabId, target: &PaneDrop) -> Vec<Action> {
 struct HeldDrop {
     dragged: Option<TabId>,
     target: Option<PaneDrop>,
-    on_page: bool,
+    can_land: bool,
     landing: LandingPresence,
     layer: Option<gpui::HitboxLayer>,
     counted_under_band: Option<u64>,
@@ -792,7 +792,7 @@ impl HeldDrop {
     fn forget(&mut self) {
         self.dragged = None;
         self.target = None;
-        self.on_page = false;
+        self.can_land = false;
         self.counted_under_band = None;
     }
 }
@@ -815,16 +815,29 @@ struct PaneDropTargets {
     bar: (Arc<dyn crate::UiHost>, crate::look::Palette),
 }
 
+struct StripDrag {
+    tab: TabId,
+    over_target: bool,
+}
+
 crate::window::forget::window_state! {
-    static STRIP_DRAGS: std::collections::HashMap<String, TabId>;
+    static STRIP_DRAGS: std::collections::HashMap<String, StripDrag>;
 }
 
 pub fn note_strip_drag(window: &str, tab: &TabId) {
-    STRIP_DRAGS.with(|d| d.borrow_mut().insert(window.to_owned(), tab.clone()));
+    let drag = StripDrag {
+        tab: tab.clone(),
+        over_target: false,
+    };
+    STRIP_DRAGS.with(|d| d.borrow_mut().insert(window.to_owned(), drag));
 }
 
 pub(crate) fn strip_drag(window: &str) -> Option<TabId> {
-    STRIP_DRAGS.with(|d| d.borrow().get(window).cloned())
+    STRIP_DRAGS.with(|d| d.borrow().get(window).map(|drag| drag.tab.clone()))
+}
+
+pub(crate) fn strip_over_target(window: &str) -> bool {
+    STRIP_DRAGS.with(|d| d.borrow().get(window).is_some_and(|drag| drag.over_target))
 }
 
 pub(crate) fn clear_strip_drag(window: &str) {
@@ -860,8 +873,11 @@ impl DropAim<'_> {
                 .is_some_and(|layer| !layer.is_hovered_at(position, window));
         let inside = self.area.contains(x, y) && !in_band && !covered;
         let one_tab = crate::sidebar::drag::dragged_folder(self.key).is_none();
-        let rules = drop_rules(self.ctx, self.panes, &drag).filter(|_| inside && one_tab);
-        let on_page = rules.is_some();
+        let over_page = inside && one_tab && self.ctx.droppable.contains(&drag);
+        let rules = over_page
+            .then(|| drop_rules(self.ctx, self.panes, &drag))
+            .flatten();
+        let can_land = rules.is_some();
         let next = rules.and_then(|rules| {
             let current = held.read(cx).target.clone();
             let rules = rules.in_span(self.exposed);
@@ -869,14 +885,19 @@ impl DropAim<'_> {
         });
         let changed = {
             let now = held.read(cx);
-            now.target != next || now.on_page != on_page || now.dragged.as_ref() != Some(&drag)
+            now.target != next || now.can_land != can_land || now.dragged.as_ref() != Some(&drag)
         };
-        let paged = crate::sidebar::drag::note_page(self.key, on_page, next.is_some());
+        let paged = crate::sidebar::drag::note_page(self.key, over_page, next.is_some());
         if changed {
+            STRIP_DRAGS.with(|drags| {
+                if let Some(strip) = drags.borrow_mut().get_mut(self.key) {
+                    strip.over_target = next.is_some();
+                }
+            });
             held.update(cx, |held, cx| {
                 held.dragged = Some(drag);
                 held.target = next;
-                held.on_page = on_page;
+                held.can_land = can_land;
                 cx.notify();
             });
         }
@@ -972,7 +993,7 @@ impl PaneLanding {
             return;
         };
         self.aim_at(drag.clone(), event.position, window, cx);
-        if !self.held.read(cx).on_page {
+        if !self.held.read(cx).can_land {
             return;
         }
         cx.stop_active_drag(window);
@@ -1013,7 +1034,7 @@ impl PaneLanding {
     fn release_held(&self, cx: &mut App) -> (Option<PaneDrop>, bool) {
         let released = {
             let held = self.held.read(cx);
-            (held.target.clone(), held.on_page)
+            (held.target.clone(), held.can_land)
         };
         self.held.update(cx, |held, _| held.forget());
         released
@@ -1023,7 +1044,7 @@ impl PaneLanding {
         if self.held.read(cx).target.is_some() {
             self.note_zone_under_band(window, cx);
         }
-        let (target, on_page) = self.release_held(cx);
+        let (target, can_land) = self.release_held(cx);
         let actions = target
             .filter(|_| drop_rules(&self.ctx, &self.panes, tab).is_some())
             .map(|target| {
@@ -1034,7 +1055,7 @@ impl PaneLanding {
         crate::primitives::haptics::tick_for_swaps(&actions);
         if !actions.is_empty() {
             self.emit.send(Msg::Stores(actions), window, cx);
-        } else if on_page && self.tears_off && self.ctx.recent.len() > 1 && self.panes.len() <= 1 {
+        } else if can_land && self.tears_off && self.ctx.recent.len() > 1 && self.panes.len() <= 1 {
             self.emit.send(
                 Msg::TearOff {
                     tabs: vec![tab.clone()],
@@ -1168,79 +1189,11 @@ impl RenderOnce for PaneDropTargets {
                     .filter(|_| shown.is_none() && !crate::content::pane_drag::moving(window, cx)),
             )
             .when_some(shown, |this, (landing, appear)| {
-                this.child(drop_preview(self.frame, self.area, landing, appear))
+                this.child(drop_preview(
+                    self.frame, self.area, landing, appear, window, cx,
+                ))
             })
     }
-}
-
-pub(super) fn drop_preview(
-    frame: PaneFrame,
-    area: Rect,
-    (rect, side, stacked): Landing,
-    appear: f32,
-) -> impl IntoElement {
-    let corners = if side.fills_pane() {
-        frame.corners(area, rect, 0.0)
-    } else {
-        gpui::Corners::all(DROP_PREVIEW_RADIUS)
-    };
-    let preview = div()
-        .id("pane-drop-preview")
-        .debug_selector(|| "pane-drop-preview".into())
-        .absolute()
-        .left(px(rect.x))
-        .top(px(rect.y))
-        .w(px(rect.w))
-        .h(px(rect.h))
-        .rounded_tl(px(corners.top_left))
-        .rounded_tr(px(corners.top_right))
-        .rounded_bl(px(corners.bottom_left))
-        .rounded_br(px(corners.bottom_right))
-        .bg(gpui::Rgba {
-            r: 18.0 / 255.0,
-            g: 20.0 / 255.0,
-            b: 28.0 / 255.0,
-            a: 0.58,
-        })
-        .border(px(1.5))
-        .border_color(
-            crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SPECULAR)
-                .opacity(crate::primitives::tokens::opacity::NEAR_OPAQUE),
-        )
-        .shadow(crate::window::page_overlays::hud_shadows(true))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(drop_label(rect, side, stacked));
-    gpui::deferred(preview.opacity(appear)).with_priority(DROP_PREVIEW_PRIORITY)
-}
-
-fn drop_label(rect: Rect, side: PaneDropSide, stacked: bool) -> impl IntoElement {
-    let ink = crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SPECULAR);
-    let labelled = rect.w >= 96.0 && rect.h >= 40.0;
-    let content = div()
-        .h(px(NOTICE_HEIGHT))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(space::M))
-        .px(px(if labelled { space::L } else { space::S }))
-        .child(icon(side.glyph(stacked), 16., ink))
-        .when(labelled, |this| {
-            this.child(
-                crate::primitives::tokens::typography::TextRole::Label
-                    .apply(div())
-                    .min_w_0()
-                    .truncate()
-                    .text_color(ink)
-                    .child(side.label(rect.w < 160.0)),
-            )
-        });
-    hud_plate(HudShape::Capsule, NOTICE_HEIGHT, true)
-        .id("pane-drop-label")
-        .debug_selector(|| "pane-drop-label".into())
-        .max_w_full()
-        .child(content)
 }
 
 pub fn card_panes(panes: Vec<(TabId, Rect)>, toolbar: f32) -> Vec<(TabId, Rect)> {

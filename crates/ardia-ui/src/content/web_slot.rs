@@ -16,7 +16,7 @@ use gpui::{
 use crate::look::Palette;
 use crate::primitives::controls::spinner;
 use crate::primitives::{favicon::render_favicon, tokens::space};
-use crate::window::chrome::{Chrome, tab_title};
+use crate::window::chrome::{Chrome, TabDrag, tab_title};
 
 #[derive(Default)]
 struct Measured {
@@ -38,18 +38,22 @@ impl PageSlots {
     pub(crate) fn collect(
         host: &Arc<dyn crate::UiHost>,
         id: &WindowId,
-        window: &Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<Self> {
         if !host.tracks_page_slots() {
             return None;
         }
+        if let Some(view) = cx.active_drag_view_id()
+            && cx.active_drag_value::<TabDrag>().is_some()
+        {
+            window.invalidate_view_cache(view);
+        }
         let slots = Self::default();
         let taken = slots.clone();
         let window_id = window.window_handle().window_id();
         OPEN_SLOTS.with_borrow_mut(|open| open.insert(window_id, Rc::clone(&slots.0)));
-        let host = Arc::clone(host);
-        let id = id.clone();
+        let (host, id) = (Arc::clone(host), id.clone());
         window.defer(cx, move |window, _| {
             OPEN_SLOTS.with_borrow_mut(|open| {
                 if open
@@ -141,9 +145,7 @@ pub fn page_shade(opacity: f32) -> impl IntoElement {
             if opacity.is_nan() || opacity <= 0.0 {
                 return;
             }
-            let window_id = window.window_handle().window_id();
-            let Some(measured) = OPEN_SLOTS.with_borrow(|open| open.get(&window_id).cloned())
-            else {
+            let Some(PageSlots(measured)) = PageSlots::current(window) else {
                 return;
             };
             let mut shaded = measured.borrow_mut();
@@ -207,10 +209,10 @@ fn record_drawn_hole(
     parts: &[gpui::EntityId],
 ) {
     let window_id = window.window_handle().window_id();
-    let Some(measured) = OPEN_SLOTS.with_borrow(|open| open.get(&window_id).cloned()) else {
+    let Some(PageSlots(measured)) = PageSlots::current(window) else {
         return;
     };
-    if !has_area(bounds) {
+    if window.beyond_window_area().is_some() || !has_area(bounds) {
         return;
     }
     let drawn = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);

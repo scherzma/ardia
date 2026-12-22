@@ -182,7 +182,18 @@ pub fn current(window: &Window, cx: &App) -> Option<PaneDrag> {
         .and_then(|drags| drags.drags.get(&window_key(window)).cloned())
 }
 
-fn track(event: &MouseMoveEvent, window: &mut Window, cx: &mut App) {
+fn pressed(window: &Window, cx: &App) -> bool {
+    cx.try_global::<PaneDrags>()
+        .is_some_and(|drags| drags.drags.contains_key(&window_key(window)))
+}
+
+fn track(event: &MouseMoveEvent, phase: DispatchPhase, window: &mut Window, cx: &mut App) {
+    if phase != DispatchPhase::Bubble
+        || event.pressed_button != Some(MouseButton::Left)
+        || !pressed(window, cx)
+    {
+        return;
+    }
     let (x, y) = crate::scale::logical_point(event.position);
     let key = window_key(window);
     let Some(drag) = cx.default_global::<PaneDrags>().drags.get_mut(&key) else {
@@ -231,10 +242,62 @@ pub fn landing(
     )
 }
 
+impl PaneDragLayer {
+    fn before_first_frame(self) -> impl IntoElement {
+        gpui::canvas(
+            |_, window, _| window.hitbox_layer(),
+            move |_, layer, window, _| {
+                window.on_mouse_event(track);
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture
+                        || event.button != MouseButton::Left
+                        || !pressed(window, cx)
+                    {
+                        return;
+                    }
+                    if layer.is_hovered_at(event.position, window) {
+                        self.release(event, window, cx);
+                    } else {
+                        cancel(window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn release(&self, event: &MouseUpEvent, window: &mut Window, cx: &mut App) {
+        let key = window_key(window);
+        let drags = cx.default_global::<PaneDrags>();
+        drags.pictures.remove(&key);
+        let Some(mut drag) = drags.drags.remove(&key) else {
+            return;
+        };
+        let (x, y) = crate::scale::logical_point(event.position);
+        drag.at = [x, y];
+        if drag.moving {
+            drags.clicks_ignored_until.insert(
+                key,
+                crate::sidebar::motion_clock::now() + CLICK_AFTER_DRAG_GUARD,
+            );
+            if let Some(target) = landing(&self.ctx, &self.panes, self.page, &drag) {
+                super::split_view::note_drop(&drag.tab, &target, &self.panes);
+                let actions = drop_actions(&drag.tab, &target);
+                crate::primitives::haptics::tick_for_swaps(&actions);
+                if !actions.is_empty() {
+                    self.emit.send(Msg::Stores(actions), window, cx);
+                }
+            }
+        }
+        window.refresh();
+    }
+}
+
 impl RenderOnce for PaneDragLayer {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Some(drag) = current(window, cx) else {
-            return div().id("pane-drag-layer");
+            return div().id("pane-drag-layer").child(self.before_first_frame());
         };
         if !self.panes.iter().any(|(tab, _)| *tab == drag.tab) {
             let drags = cx.default_global::<PaneDrags>();
@@ -295,23 +358,26 @@ impl RenderOnce for PaneDragLayer {
         if animating {
             window.request_animation_frame();
         }
-        let preview =
-            preview.map(|(landing, appear)| drop_preview(self.frame, self.page, landing, appear));
-        let (panes, page, ctx, emit) = (self.panes, self.page, self.ctx, self.emit);
+        let preview = preview.map(|(landing, appear)| {
+            drop_preview(self.frame, self.page, landing, appear, window, cx)
+        });
+        let page = self.page;
         let look = drag.look.clone();
         let picture = cx
             .try_global::<PaneDrags>()
             .and_then(|drags| drags.pictures.get(&key).cloned());
-        let card = self.card.map(|mut card| {
+        let card = self.card.take().map(|mut card| {
             card.shown = Some(drag.tab.clone());
             card.window_picture = picture;
             card
         });
         let ghost = drag.moving.then(|| {
             let button = div()
+                .debug_selector(|| "pane-drag-button".into())
                 .size(px(look.size))
                 .rounded(px(look.radius))
                 .bg(look.fill)
+                .child(super::web_slot::page_hole(look.radius))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -354,35 +420,9 @@ impl RenderOnce for PaneDragLayer {
             .on_mouse_up_out(MouseButton::Left, |_: &MouseUpEvent, window, cx| {
                 cancel(window, cx);
             })
-            .on_mouse_up(
-                MouseButton::Left,
-                move |event: &MouseUpEvent, window, cx| {
-                    let key = window_key(window);
-                    cx.default_global::<PaneDrags>().pictures.remove(&key);
-                    let Some(mut drag) = cx.default_global::<PaneDrags>().drags.remove(&key) else {
-                        return;
-                    };
-                    let (x, y) = crate::scale::logical_point(event.position);
-                    drag.at = [x, y];
-                    if drag.moving {
-                        cx.default_global::<PaneDrags>()
-                            .clicks_ignored_until
-                            .insert(
-                                key,
-                                crate::sidebar::motion_clock::now() + CLICK_AFTER_DRAG_GUARD,
-                            );
-                        if let Some(target) = landing(&ctx, &panes, page, &drag) {
-                            super::split_view::note_drop(&drag.tab, &target, &panes);
-                            let actions = drop_actions(&drag.tab, &target);
-                            crate::primitives::haptics::tick_for_swaps(&actions);
-                            if !actions.is_empty() {
-                                emit.send(Msg::Stores(actions), window, cx);
-                            }
-                        }
-                    }
-                    window.refresh();
-                },
-            )
+            .on_mouse_up(MouseButton::Left, move |event, window, cx| {
+                self.release(event, window, cx)
+            })
             .when_some(preview, |this, preview| {
                 this.child(
                     div()
@@ -409,13 +449,7 @@ impl RenderOnce for PaneDragLayer {
                             drag.layer = Some(layer);
                         }
                     },
-                    |_, _, window, _| {
-                        window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Bubble {
-                                track(event, window, cx);
-                            }
-                        });
-                    },
+                    |_, _, window, _| window.on_mouse_event(track),
                 )
                 .absolute()
                 .size_0(),

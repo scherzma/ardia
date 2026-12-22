@@ -4560,18 +4560,14 @@ impl Render for GhostView {
                     progress,
                 );
                 if progress <= 0.0 {
+                    let corner = look.corner.value(now);
                     div()
                         .absolute()
                         .left(px(frame.x))
                         .top(px(frame.y))
+                        .child(crate::content::web_slot::page_hole(corner))
                         .child(ghost_face(
-                            ghost,
-                            frame.w,
-                            frame.h,
-                            look.corner.value(now),
-                            tile_shown,
-                            1.0,
-                            0.0,
+                            ghost, frame.w, frame.h, corner, tile_shown, 1.0, 0.0,
                         ))
                 } else {
                     crate::content::drag_card::drag_card(&ghost.card, frame)

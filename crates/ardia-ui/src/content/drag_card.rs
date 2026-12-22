@@ -2,7 +2,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ardia_state::TabId;
-use gpui::{Hsla, Image, ImageSource, ObjectFit, ParentElement, Styled, StyledImage, div, img};
+use gpui::{
+    Hsla, Image, ImageSource, InteractiveElement, ObjectFit, ParentElement, Styled, StyledImage,
+    div, img,
+};
 
 use crate::host::UiHost;
 use crate::look::Palette;
@@ -233,12 +236,14 @@ pub fn drag_card(card: &DragCard, frame: CardFrame) -> gpui::Div {
     let (alpha, blur, y) = CARD_SHADOW;
     let corner = ardia_theme::tokens::radius::badge();
     div()
+        .debug_selector(|| "tab-drag-card".into())
         .absolute()
         .left(px(frame.x))
         .top(px(frame.y))
         .w(px(frame.w))
         .h(px(frame.h))
         .rounded(px(corner))
+        .child(super::web_slot::page_hole(corner))
         .shadow(vec![shadow(
             crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SHADE).opacity(alpha),
             y,

@@ -2802,17 +2802,20 @@ pub struct DockGhost {
 }
 
 impl Render for DockGhost {
-    fn render(
-        &mut self,
-        window: &mut gpui::Window,
-        _: &mut gpui::Context<Self>,
-    ) -> impl IntoElement {
+    fn render(&mut self, window: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
         let hidden = crate::sidebar::dock_drag::ghost_hidden(&self.window)
+            || crate::content::split_view::strip_over_target(&self.window)
             || crate::sidebar::drag::is_out(&self.window);
         if crate::sidebar::dock_drag::active(&self.window) {
             window.request_animation_frame();
         }
-        div().when(!hidden, |this| this.children(self.inner.clone()))
+        let shown = self.inner.as_ref().filter(|_| !hidden);
+        div().when_some(shown, |this, inner| {
+            let corner = ardia_theme::tokens::radius::chrome();
+            this.debug_selector(|| "strip-drag-ghost".into())
+                .child(crate::content::web_slot::page_hole(corner))
+                .child(inner.clone())
+        })
     }
 }
 
