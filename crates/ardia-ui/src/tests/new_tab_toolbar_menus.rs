@@ -58,14 +58,15 @@ fn the_new_tab_toolbar_reaches_extensions_and_bookmarks_without_a_menu_bar(
     }
     let tab = browser.new_tab(cx, "");
     browser.redraw(cx);
-    assert!(!shown(&browser, cx, "url-field"));
+    let field = browser.bounds(cx, "url-field").expect("address");
     let reload = browser.bounds(cx, "toolbar-reload").expect("reload");
     let bar = browser.bounds(cx, "toolbar").expect("toolbar");
     let bookmarks = browser.bounds(cx, "toolbar-bookmarks").expect("bookmarks");
     let extensions = browser
         .bounds(cx, "toolbar-extensions")
         .expect("extensions");
-    assert!(reload.right() < bookmarks.left());
+    assert!(reload.right() <= field.left());
+    assert!(field.right() <= bookmarks.left());
     assert!(bookmarks.right() <= extensions.left());
     assert!(extensions.right() <= bar.right());
     let _ = sharing.taken();

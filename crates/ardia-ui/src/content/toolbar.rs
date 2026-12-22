@@ -35,6 +35,7 @@ mod trailing;
 use crate::chrome_slots::{self, SlotId};
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
 
+use incognito::bare_incognito_cue;
 pub use incognito::{
     IncognitoCuePlacement, floating_incognito_overlay, incognito_cue_placement,
     inline_incognito_pill, pane_owns_incognito, shows_incognito_badge,
@@ -42,7 +43,8 @@ pub use incognito::{
 };
 pub(crate) use little_extensions::LittleExtensions;
 pub use new_tab::NewTabTrail;
-use new_tab::{new_tab_trail, update_room};
+pub(crate) use new_tab::active_new_tab_trail;
+use new_tab::{field_fits, new_tab_trail, update_room};
 use pane::pane_buttons;
 pub use pane::{
     PaneBadges, PaneControlLook, PaneOverflow, empty_pane_height, has_lower_row, lower_pane_bar,
@@ -806,7 +808,12 @@ fn address(
         installed_app: installed_app.clone().map(SharedString::from),
         insecure: insecure(tab),
     };
-    let mut shown = field_buttons(&inputs);
+    let new_tab = is_new_tab_page(Some(tab));
+    let mut shown = if new_tab {
+        FieldButtons::default()
+    } else {
+        field_buttons(&inputs)
+    };
     let developer = crate::content::developer_bar::developer_mode_shown(c.state, &tab.url);
     let capture = c.host.media_access(&tab.id);
     let show_incognito = incognito > 0.0;
@@ -819,7 +826,7 @@ fn address(
     let hover_zoom = on_hover && !inputs.zoom_open;
     let mut overflow = PaneOverflow::default();
     let pinned = plan.items.actions > 0 || plan.items.overflow;
-    let requested = if pinned {
+    let requested = if pinned && !new_tab {
         buttons_for(&inputs, true)
     } else {
         shown
@@ -934,16 +941,18 @@ fn address(
         .child(address_face(ink, c.look, row.field_radius, hovered))
         .on_hover(move |hovered, window, cx| emit.send(Msg::UrlHover(*hovered), window, cx))
         .map(|field| {
-            let open = send_all(c.emit, focus_first(Msg::OPEN_COMMAND_BAR));
+            let open = send_all(c.emit, focus_first(Msg::PressAddress));
             c.ui.address_press.drags_window(field, open)
         })
-        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-            cx.stop_propagation();
-            menu_emit.open_url_bar_menu(menu_tab.clone(), event.position, window, cx);
+        .when(!new_tab, |field| {
+            field.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                menu_emit.open_url_bar_menu(menu_tab.clone(), event.position, window, cx);
+            })
         })
         .child(crate::content::load_fill::FieldLoadFill {
             id: ElementId::Name(SharedString::from(format!("field-load:{}", tab.id))),
-            loading: tab.live.loading,
+            loading: tab.live.loading && !new_tab,
             progress: tab.live.progress,
             width: width.max(0.0),
             height: row.field,
@@ -1747,7 +1756,8 @@ fn stock_pane_bar(
         .bottom_0()
         .w(px(width));
     let mut overflow = PaneOverflow::default();
-    if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
+    let takes_field = field_fits(tab, pane.in_split, plan.field_width);
+    if let Some(shown) = tab.filter(|_| show_field && takes_field) {
         let (field, field_overflow) = address(
             &bar,
             shown,
@@ -1756,7 +1766,7 @@ fn stock_pane_bar(
             pane.in_split,
             edge.incognito,
             focus.clone(),
-            extension_new_tab,
+            extension_new_tab || is_new_tab_page(tab),
         );
         controls = controls.child(field);
         overflow = field_overflow;
@@ -1850,33 +1860,8 @@ fn stock_pane_bar(
         controls.children(reload)
     };
     controls = trailing::leading(c, tab, &plan, controls, navigation);
-    if show_field && (tab.is_none() || is_new_tab_page(tab)) && edge.incognito > 0.0 {
-        controls = controls.child(
-            div()
-                .id("url-incognito")
-                .opacity(edge.incognito)
-                .a11y(crate::primitives::a11y::Role::Group, "Incognito")
-                .debug_selector(|| "url-incognito".into())
-                .absolute()
-                .left(px(plan.field_left))
-                .top(px(toolbar::url_field_top(row)))
-                .max_w(px(plan.field_width.max(0.0)))
-                .overflow_hidden()
-                .h(px(row.field))
-                .px(px(space::M))
-                .rounded(px(row.field_radius))
-                .flex()
-                .items_center()
-                .gap(px(space::XS))
-                .text_size(px(crate::primitives::tokens::type_size::small()))
-                .text_color(bar.ink.secondary)
-                .tooltip(crate::primitives::controls::tooltip(
-                    "Incognito".into(),
-                    c.p,
-                ))
-                .child(icon(Icon::Incognito, 12., bar.ink.secondary))
-                .child(crate::i18n::t("Incognito")),
-        );
+    if show_field && !takes_field && edge.incognito > 0.0 {
+        controls = controls.child(bare_incognito_cue(&bar, &plan, edge.incognito));
     }
     if let Some(shown) = tab.filter(|_| plan.trailing.items_width > 0.) {
         controls = controls.child(trailing(&bar, shown, actions, plan.items, plan.trailing));

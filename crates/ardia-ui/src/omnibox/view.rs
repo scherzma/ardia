@@ -162,7 +162,7 @@ pub fn url_anchor(c: &Chrome) -> UrlAnchor {
         sidebar_toggle,
         casting,
         feed.actions_of(&c.window.profile_id).len(),
-        crate::content::toolbar::NewTabTrail::default(),
+        crate::content::toolbar::active_new_tab_trail(c),
     );
     if chrome_slots::any() && active.is_none_or(|id| c.state.split_of(id.as_str()).is_none()) {
         plan.reserve_plugins(c, c.active.map(|tab| tab.as_ref()));

@@ -185,6 +185,7 @@ pub enum Msg {
     RestoreMenuFocus,
     FocusPanePage,
     EditPaneAddress,
+    PressAddress,
     OpenCommandPanel {
         new_tab: bool,
         text: Option<String>,

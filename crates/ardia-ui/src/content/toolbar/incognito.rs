@@ -1,10 +1,11 @@
 use ardia_state::TabId;
 use ardia_state::tabs::Tab;
+use ardia_theme::layout::toolbar;
 use gpui::{AnyElement, Hsla, IntoElement, ParentElement, Styled, div, prelude::*};
 
-use super::{ToolbarInk, is_new_tab_page, space};
+use super::{Bar, ToolbarInk, ToolbarPlan, is_new_tab_page, space};
 use crate::primitives::a11y::Accessible;
-use crate::primitives::icons::Icon;
+use crate::primitives::icons::{Icon, icon};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
@@ -71,6 +72,35 @@ pub fn inline_incognito_pill(c: &Chrome, ink: ToolbarInk) -> AnyElement {
             c.p,
         ))
         .child(incognito_badge(c, ink.secondary))
+        .into_any_element()
+}
+
+pub(super) fn bare_incognito_cue(bar: &Bar, plan: &ToolbarPlan, opacity: f32) -> AnyElement {
+    let (c, row) = (bar.c, bar.row);
+    div()
+        .id("url-incognito")
+        .opacity(opacity)
+        .a11y(crate::primitives::a11y::Role::Group, "Incognito")
+        .debug_selector(|| "url-incognito".into())
+        .absolute()
+        .left(px(plan.field_left))
+        .top(px(toolbar::url_field_top(row)))
+        .max_w(px(plan.field_width.max(0.0)))
+        .overflow_hidden()
+        .h(px(row.field))
+        .px(px(space::M))
+        .rounded(px(row.field_radius))
+        .flex()
+        .items_center()
+        .gap(px(space::XS))
+        .text_size(px(crate::primitives::tokens::type_size::small()))
+        .text_color(bar.ink.secondary)
+        .tooltip(crate::primitives::controls::tooltip(
+            "Incognito".into(),
+            c.p,
+        ))
+        .child(icon(Icon::Incognito, 12., bar.ink.secondary))
+        .child(crate::i18n::t("Incognito"))
         .into_any_element()
 }
 

@@ -439,7 +439,7 @@ fn address_field(c: &Chrome) -> AnyElement {
         .items_center()
         .cursor_pointer()
         .map(|field| {
-            let open = c.emit.click(Msg::OPEN_COMMAND_BAR);
+            let open = c.emit.click(Msg::PressAddress);
             c.ui.address_press.drags_window(field, open)
         })
         .map(|this| {

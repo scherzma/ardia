@@ -1,6 +1,6 @@
 use super::{
     FIELD_MIN_WIDTH, ToolbarPlan, TrailingItems, is_new_tab_page, items_fitting, minimum_slots,
-    shows_incognito_badge, trailing_items, trailing_layout,
+    pane_owns_incognito, shows_incognito_badge, trailing_items, trailing_layout,
 };
 use crate::sidebar::EmptyFieldButtons;
 use crate::window::chrome::Chrome;
@@ -116,6 +116,16 @@ pub(super) fn update_room(c: &Chrome, leading: bool) -> f32 {
         return 0.0;
     }
     crate::sidebar::update_button::slot(c, crate::sidebar::update_button::Fit::Icon)
+}
+
+pub(super) fn field_fits(tab: Option<&Tab>, in_split: bool, width: f32) -> bool {
+    !is_new_tab_page(tab) || (tab.is_some() && !in_split && width >= FIELD_MIN_WIDTH)
+}
+
+pub(crate) fn active_new_tab_trail(c: &Chrome) -> NewTabTrail {
+    let tab = c.active.map(|tab| tab.as_ref());
+    let in_split = tab.is_some_and(|tab| c.state.split_of(tab.id.as_str()).is_some());
+    new_tab_trail(c, tab, in_split, pane_owns_incognito(c, tab, true))
 }
 
 pub(super) fn new_tab_trail(

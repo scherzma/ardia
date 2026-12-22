@@ -89,6 +89,7 @@ mod native_popovers;
 mod native_retire;
 mod nav_history_menu;
 mod nested_fold;
+mod new_tab_address_field;
 mod new_tab_bar_swipes;
 mod new_tab_keeps_pins;
 mod new_tab_toolbar_menus;
