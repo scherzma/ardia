@@ -285,6 +285,7 @@ fn gap_reach(c: &Chrome, tab: &Tab, defer_pick: bool, above: bool) -> AnyElement
     } else {
         ("row-gap-below", gap)
     };
+    let press = pick(c, tab, defer_pick);
     div()
         .id(row_id(name, tab.id.as_str()))
         .absolute()
@@ -293,12 +294,17 @@ fn gap_reach(c: &Chrome, tab: &Tab, defer_pick: bool, above: bool) -> AnyElement
         .h(px(reach))
         .map(|this| {
             if above {
-                this.top(px(-reach)).block_mouse_except_scroll()
+                this.top(px(-reach))
             } else {
                 this.bottom(px(-reach))
             }
         })
-        .on_mouse_down(MouseButton::Left, pick(c, tab, defer_pick))
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            press(event, window, cx);
+            if above {
+                cx.stop_propagation();
+            }
+        })
         .when(defer_pick, |this| this.on_click(pick_on_click(c, tab)))
         .on_mouse_up(MouseButton::Left, |_, _, _| {
             crate::press_telemetry::note_press_released()
