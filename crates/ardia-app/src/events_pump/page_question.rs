@@ -41,7 +41,8 @@ impl AppCoordinator {
         if !was_placed && engine.backend() != EngineBackend::Linux {
             return;
         }
-        self.reconcile_page_slots(&window, engine_window, &[(asking, tab)], engine);
+        let state = self.store.snapshot();
+        self.reconcile_page_slots(&state, &window, engine_window, &[(asking, tab)], engine);
         let placed = self.placed_pages(&window);
         if was_placed || !placed.contains(&tab) {
             return;
