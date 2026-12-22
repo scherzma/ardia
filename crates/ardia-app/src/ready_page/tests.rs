@@ -205,7 +205,8 @@ fn the_page_is_laid_out_at_the_size_it_had_when_you_left() {
 #[test]
 fn ardia_quits_unless_the_setting_is_on_and_the_tabs_come_back() {
     for (settings, stays) in [
-        (vec![], false),
+        (vec![], true),
+        (vec![("keepReadyWithoutWindows", false)], false),
         (vec![("keepReadyWithoutWindows", true)], true),
         (
             vec![
