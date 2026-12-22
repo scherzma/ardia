@@ -41,6 +41,7 @@
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/current_thread.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/win/windows_version.h"
@@ -296,6 +297,11 @@ void StackAboveOwner(HWND page,
   ::SetWindowPos(page, same_band ? above : HWND_TOP, 0, 0, 0, 0, kOrderOnly);
 }
 
+bool MovesOrSizes(WPARAM command) {
+  const WPARAM kind = command & 0xFFF0;
+  return kind == SC_MOVE || kind == SC_SIZE;
+}
+
 LRESULT CALLBACK ParentProcedure(HWND window,
                                  UINT message,
                                  WPARAM w_param,
@@ -313,6 +319,10 @@ LRESULT CALLBACK ParentProcedure(HWND window,
   }
   if (message == WM_NCDESTROY) {
     ::RemoveWindowSubclass(window, &ParentProcedure, id);
+  }
+  if (message == WM_SYSCOMMAND && MovesOrSizes(w_param)) {
+    base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
+    return ::DefSubclassProc(window, message, w_param, l_param);
   }
   return ::DefSubclassProc(window, message, w_param, l_param);
 }
@@ -1904,8 +1914,7 @@ HWND Host::ShownParentOf(HWND window) {
 }
 
 bool Host::HandOverWindowCommand(HWND window, WPARAM command, LPARAM point) {
-  const WPARAM kind = command & 0xFFF0;
-  if (kind != SC_MOVE && kind != SC_SIZE) {
+  if (!MovesOrSizes(command)) {
     return false;
   }
   HWND parent = ShownParentOf(window);

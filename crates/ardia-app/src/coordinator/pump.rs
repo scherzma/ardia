@@ -311,7 +311,11 @@ impl AppCoordinator {
     }
 
     pub fn has_pending_work(&self) -> bool {
-        !self.feed.is_idle() || !self.jobs.lock().is_empty() || self.dirty.load(Ordering::Acquire)
+        !self.feed.is_idle() || !self.jobs.lock().is_empty() || self.needs_reconcile()
+    }
+
+    pub(crate) fn needs_reconcile(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
     }
 
     pub fn pump(&self) -> PumpReport {

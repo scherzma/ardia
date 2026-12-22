@@ -1,9 +1,12 @@
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, IsWindow, PostMessageW, SendMessageW, WM_CLOSE,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DestroyWindow, FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE,
+    IsWindow, PostMessageW, SendMessageW, WM_CLOSE, WM_USER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 
 use crate::desktop::{ApiTransport, ArdiaEngineApi, DesktopEngine};
@@ -15,6 +18,43 @@ pub type WindowsEngine = DesktopEngine<ApiTransport>;
 #[allow(clippy::missing_safety_doc)]
 pub unsafe fn from_api(api: *const ArdiaEngineApi) -> EngineResult<WindowsEngine> {
     DesktopEngine::new(unsafe { ApiTransport::new(api, EngineBackend::Windows) }?)
+}
+
+const PUMP_WINDOW_CLASS: &str = "Chrome_MessageWindow";
+const PUMP_HAS_WORK: u32 = WM_USER + 1;
+
+thread_local! {
+    static PUMPS: RefCell<Vec<*mut c_void>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn run_waiting_work() {
+    let mut pumps = PUMPS.take();
+    if pumps.is_empty() || !pumps.iter().all(|pump| is_on_this_thread(*pump)) {
+        pumps = pump_windows();
+    }
+    PUMPS.set(pumps.clone());
+    for pump in pumps {
+        unsafe { SendMessageW(pump, PUMP_HAS_WORK, 0, 0) };
+    }
+}
+
+fn is_on_this_thread(window: *mut c_void) -> bool {
+    unsafe { GetWindowThreadProcessId(window, null_mut()) == GetCurrentThreadId() }
+}
+
+fn pump_windows() -> Vec<*mut c_void> {
+    let class = wide(PUMP_WINDOW_CLASS);
+    let mut found = null_mut();
+    let mut pumps = Vec::new();
+    loop {
+        found = unsafe { FindWindowExW(HWND_MESSAGE, found, class.as_ptr(), null()) };
+        if found.is_null() {
+            return pumps;
+        }
+        if is_on_this_thread(found) {
+            pumps.push(found);
+        }
+    }
 }
 
 const OFF_SCREEN: i32 = -32000;
@@ -92,11 +132,96 @@ pub(crate) fn close_hidden_window_later(window_handle: u64) -> EngineResult<()> 
 mod tests {
     use super::*;
 
+    use std::cell::Cell;
+    use std::sync::Once;
+    use std::sync::mpsc::channel;
+
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, GetForegroundWindow, GetWindowRect, IsWindowVisible, MSG, PM_REMOVE,
-        PeekMessageW,
+        DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetWindowRect, IsWindowVisible, MSG,
+        PM_REMOVE, PeekMessageW, RegisterClassW, WNDCLASSW,
     };
+
+    thread_local! {
+        static TURNS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    unsafe extern "system" fn count_turns(
+        window: *mut c_void,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> isize {
+        if message == PUMP_HAS_WORK {
+            TURNS.set(TURNS.get() + 1);
+            return 0;
+        }
+        unsafe { DefWindowProcW(window, message, wparam, lparam) }
+    }
+
+    fn pump_window() -> *mut c_void {
+        static CLASS: Once = Once::new();
+        let class = wide(PUMP_WINDOW_CLASS);
+        CLASS.call_once(|| {
+            let made = WNDCLASSW {
+                lpfnWndProc: Some(count_turns),
+                lpszClassName: class.as_ptr(),
+                ..Default::default()
+            };
+            assert_ne!(unsafe { RegisterClassW(&raw const made) }, 0);
+        });
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        };
+        assert!(!window.is_null());
+        window
+    }
+
+    #[test]
+    fn waiting_work_runs_on_this_threads_pump_and_on_no_other() {
+        run_waiting_work();
+        assert_eq!(TURNS.get(), 0, "nothing to run without a pump");
+        let mine = pump_window();
+        let (made, ready) = channel();
+        let (asked, done) = channel::<()>();
+        let other = std::thread::spawn(move || {
+            let theirs = pump_window();
+            made.send(()).unwrap();
+            done.recv().unwrap();
+            let mut message = MSG::default();
+            while unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                unsafe { DispatchMessageW(&message) };
+            }
+            unsafe { DestroyWindow(theirs) };
+            TURNS.get()
+        });
+        ready.recv().unwrap();
+        run_waiting_work();
+        run_waiting_work();
+        assert_eq!(TURNS.get(), 2);
+        asked.send(()).unwrap();
+        assert_eq!(
+            other.join().unwrap(),
+            0,
+            "another thread's pump is left alone"
+        );
+        unsafe { DestroyWindow(mine) };
+        run_waiting_work();
+        assert_eq!(TURNS.get(), 2);
+    }
 
     struct Made(Option<u64>);
 

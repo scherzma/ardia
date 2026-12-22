@@ -728,7 +728,7 @@ mod os {
 
         pub fn application(&self) -> gpui::Application {
             let quit_requested = self.quit_requested.clone();
-            gpui_platform::attached_windows_application(move || quit_requested.set(true))
+            gpui_platform::attached_windows_application(move || quit_requested.set(true), || {})
                 .expect("an attached Windows application")
         }
 
