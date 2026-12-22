@@ -878,14 +878,6 @@ fn over<'a>(c: &'a CrossDrag, point: (f32, f32), order: &[WindowId]) -> Option<&
         })
 }
 
-pub fn carried_out(window: &WindowId) -> Option<TabId> {
-    with(|c| {
-        let point = c.point.filter(|_| c.from.as_ref() == Some(window))?;
-        let source = c.windows.get(window)?;
-        c.tab.clone().filter(|_| !source.contains(point))
-    })
-}
-
 pub fn incoming(window: &WindowId, focus_order: &[WindowId]) -> Option<(f32, f32)> {
     with(|c| {
         let point = c.point?;

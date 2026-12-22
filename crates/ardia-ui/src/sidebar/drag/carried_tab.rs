@@ -1,13 +1,27 @@
+use ardia_state::WindowId;
+
 use super::*;
 use crate::sidebar::strip_drag;
 
 pub const STRIP_GHOST_WIDTH: f32 = 200.0;
 
+pub fn carried_out(window: &WindowId) -> Option<TabId> {
+    strip_drag::with(|c| {
+        let point = c.point.filter(|_| c.from.as_ref() == Some(window))?;
+        let source = c.windows.get(window)?;
+        c.tab.clone().filter(|_| !source.contains(point))
+    })
+}
+
+pub fn is_out(window: &str) -> bool {
+    carried_out(&WindowId::new(window)).is_some()
+}
+
 pub fn carried_tab(c: &Chrome, win: &Window, cx: &App) -> Option<AnyElement> {
     if !cx.has_active_drag() {
         return None;
     }
-    let id = strip_drag::carried_out(&c.window.id)?;
+    let id = carried_out(&c.window.id)?;
     let window = c.window.id.as_str();
     let (held, grab) = with_drag(window, |s| (s.grip.ghost.clone(), Some(s.grip.grab)));
     let ghost = match held {

@@ -73,10 +73,10 @@ fn note_cross_move(
         crate::scale::points(b.origin.y + event.event.position.y),
     );
     let tab = event.drag(cx).tab.clone();
-    let was_out = strip_drag::carried_out(window).is_some();
+    let was_out = carried_tab::carried_out(window).is_some();
     if strip_drag::moved(window, &tab, at) {
         cx.refresh_windows();
-    } else if was_out || strip_drag::carried_out(window).is_some() {
+    } else if was_out || carried_tab::carried_out(window).is_some() {
         win.refresh();
     }
 }
