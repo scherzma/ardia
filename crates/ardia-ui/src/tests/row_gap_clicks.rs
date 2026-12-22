@@ -21,8 +21,10 @@ fn a_press_between_two_rows_picks_the_nearer_one_at_once(cx: &mut TestAppContext
         below.1.top() > above.1.bottom(),
         "the rows have a gap between them"
     );
+    let gap = below.1.top() - above.1.bottom();
     for (expected, y) in [
         (&above.0, above.1.bottom() + px(0.25)),
+        (&above.0, above.1.bottom() + gap / 2.0),
         (&below.0, below.1.top() - px(0.25)),
     ] {
         browser.activate_tab(cx, &elsewhere);

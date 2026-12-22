@@ -280,11 +280,10 @@ fn pick(
 
 fn gap_reach(c: &Chrome, tab: &Tab, defer_pick: bool, above: bool) -> AnyElement {
     let gap = sidebar::row_gap();
-    let upper = (gap / 2.0).floor();
     let (name, reach) = if above {
-        ("row-gap-above", upper)
+        ("row-gap-above", (gap / 2.0).floor())
     } else {
-        ("row-gap-below", gap - upper)
+        ("row-gap-below", gap)
     };
     div()
         .id(row_id(name, tab.id.as_str()))
@@ -294,7 +293,7 @@ fn gap_reach(c: &Chrome, tab: &Tab, defer_pick: bool, above: bool) -> AnyElement
         .h(px(reach))
         .map(|this| {
             if above {
-                this.top(px(-reach))
+                this.top(px(-reach)).block_mouse_except_scroll()
             } else {
                 this.bottom(px(-reach))
             }
