@@ -1441,7 +1441,10 @@ mod tests {
             peek.y > 0.0,
             "a peeking sidebar sits below the window's top"
         );
-        let centre = ardia_theme::layout::lights::center(docked.frame.inset, false)[1];
+        let centre = crate::window::caption_buttons::sidebar_row_y(
+            crate::window::caption_buttons::platform(),
+            ardia_theme::layout::lights::center(docked.frame.inset, false)[1],
+        );
         assert_eq!(
             header.y,
             peek.y + centre - crate::sidebar::header::DOWNLOADS_SIZE / 2.0,
