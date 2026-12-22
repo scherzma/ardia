@@ -2266,8 +2266,8 @@ mod tests {
 
     #[test]
     fn windows_right_corner_keeps_the_menu_and_left_sidebar_in_place() {
-        use ardia_state::model::EffectiveLayout;
         use Control::*;
+        use ardia_state::model::EffectiveLayout;
         let _windows = Pinned::on(Platform::Windows);
         WINDOWS_CAPTIONS_RIGHT_FOR_TESTS.with(|flag| {
             flag.set(Some(true));
