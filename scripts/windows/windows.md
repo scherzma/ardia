@@ -91,9 +91,11 @@ The bullets below that name the React Native app describe what it did, for an up
 
 - Features the engine turns off at launch (`AddLaunchSwitches` in `scripts/windows/engine/src/ardia/win/main.cc`,
   appended to any `--disable-features` the launcher passed, which a launcher's `--enable-features` can't undo):
-  `CalculateNativeWinOcclusion`, and `SettingsGlowupJourneys` (engine `windows-engine-20261117-9`, #2326). The latter
-  feeds Chrome's own guided tours, which Ardia never shows, and its chrome://settings handlers CHECK for a tracked
-  browser view in the tab's window, which a hidden page window doesn't have. The Mac turns it off too (#2289). The
+  `SettingsGlowupJourneys` (engine `windows-engine-20261117-9`, #2326), and in a hidden instance (`ARDIA_BACKGROUND=1`)
+  `CalculateNativeWinOcclusion` too: it sits below every other window, so its pages would never draw. A normal launch
+  leaves occlusion tracking on, so a page nobody can see stops drawing (#14043); the WebUI shell keeps it off, since its
+  own window lies over the page. `SettingsGlowupJourneys` feeds Chrome's own guided tours, which Ardia never shows, and
+  its chrome://settings handlers CHECK for a tracked browser view in the tab's window, which a hidden page window doesn't have. The Mac turns it off too (#2289). The
   `engine settings:` self-checks change a search engine, a site permission, the theme and browsing data through
   chrome://settings in shown, private, pop-up and hidden pages and ask the engine for the page after each. Both
   `AddLaunchSwitches` and `BeforeWebUIChromeMain` also disable `MemoryMeasurementInFreezingPolicy` (`launch_features.h`
