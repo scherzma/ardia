@@ -77,6 +77,7 @@ mod popup_focus;
 mod probes;
 #[cfg(test)]
 mod quiet_bar_tests;
+mod raise_panel;
 mod screen_loss;
 mod side_panel_focus;
 mod store_draw;
@@ -1680,6 +1681,7 @@ impl BrowserWindowView {
             }
             Msg::FocusPanePage => self.focus_pane_page(window, cx),
             Msg::EditPaneAddress => self.edit_pane_address(window, cx),
+            Msg::PressAddress => self.open_panel_at_address(window, cx),
             Msg::OpenCommandPanel { new_tab, text } => self.open_panel(new_tab, text, window, cx),
             Msg::PickSuggestion(index) => {
                 self.panel_msg(crate::omnibox::PanelMsg::Pick(index), window, cx)
@@ -2250,12 +2252,7 @@ impl BrowserWindowView {
             self.close_panel(window, cx);
             return;
         }
-        let host = self.host.clone();
-        let hero =
-            crate::omnibox::hero::hero_shown_beside(&self.state, self.window_id.as_str(), |tab| {
-                host.new_tab_shown(tab)
-            });
-        if !new_tab && hero.is_some() {
+        if !new_tab && self.shown_hero().is_some() {
             if open_bar {
                 self.close_panel(window, cx);
             }
@@ -2270,68 +2267,7 @@ impl BrowserWindowView {
             cx.notify();
             return;
         }
-        let active = if new_tab {
-            self.active_tab()
-        } else {
-            self.page_focus_target()
-        };
-        let extension_home = active
-            .as_ref()
-            .and_then(|tab| self.host.extension_new_tab_page(&self.window_id, &tab.id));
-        let initial = text.unwrap_or_else(|| match (&active, new_tab) {
-            (Some(tab), false)
-                if !is_new_tab_page(Some(tab))
-                    && !shows_extension_new_tab_page(Some(tab), extension_home.as_deref()) =>
-            {
-                tab.url.clone()
-            }
-            _ => String::new(),
-        });
-        let placement = if new_tab || active.as_ref().is_some_and(|tab| tab.live.peek) {
-            CommandBarPlacementState::Centred
-        } else {
-            chosen.unwrap_or_else(|| self.placement_for_active())
-        };
-        let empty_card = active
-            .as_ref()
-            .filter(|t| self.state.is_empty_card_tab(t))
-            .map(|t| t.id.clone());
-        let target = new_tab.then(|| match (aimed, hero.or(empty_card)) {
-            (Some(aimed), _) => aimed,
-            (None, Some(tab)) if active.as_ref().is_some_and(|t| t.pin.is_none()) => {
-                NewTabTarget::Into(tab)
-            }
-            _ => NewTabTarget::List,
-        });
-        let keep_sidebar = !self.sidebar_field && !self.panel.is_open() && self.ui.menu.is_none();
-        self.ui.menu = None;
-        if !self.panel.is_open() {
-            let label = match (&target, &placement) {
-                (Some(_), _) => "new_tab",
-                (None, CommandBarPlacementState::Centred) => "centred",
-                (None, CommandBarPlacementState::Field) => "field",
-            };
-            ardia_telemetry::capture(
-                "command_bar_opened",
-                serde_json::Map::from_iter([("placement".to_owned(), serde_json::json!(label))]),
-            );
-        }
-        let request = CommandBarState {
-            open: true,
-            initial_text: initial.clone(),
-            new_tab: target.clone(),
-            placement: placement.clone(),
-        };
-        self.last_bar = Some(request.clone());
-        self.host.dispatch(Action::SetCommandBar {
-            window: self.window_id.clone(),
-            state: request,
-        });
-        self.prepare_panel(initial, target, placement, window, cx);
-        self.peek_focus = self.shown_peek_focus();
-        let (revision, next) = self.host.store().current();
-        let draw = self.command_draw(keep_sidebar, revision, &next, cx);
-        self.apply_store(next, revision, Topics::CHROME, draw, window, cx);
+        self.raise_panel(new_tab, text, chosen, aimed, window, cx);
     }
 
     fn prepare_panel(
