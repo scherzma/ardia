@@ -79,6 +79,28 @@ test("macOS, Linux and Windows each disable MemoryMeasurementInFreezingPolicy by
   );
 });
 
+test("macOS, Linux and Windows load the same links early and leave out every link that acts", () => {
+  const rust = read("../../../../crates/ardia-engine/src/launch/link_preload.rs");
+  const shared = read("../../../../engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_link_preload_policy.h");
+  const linux = read("../../../../engine/ardiacore-linux/src/ardia/core/ac_launch_switches_linux.cc");
+  const main = read("../src/ardia/win/main.cc");
+  const listed = (source, name) => {
+    const list = source.slice(source.indexOf("{", source.indexOf(name)));
+    return [...list.slice(0, list.indexOf(";")).matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  };
+  const words = listed(shared, "kActingWords[]");
+  const macList = rust.slice(rust.indexOf("ACTING_WORDS: &[&str] = &["));
+  assert.deepEqual([...macList.slice(0, macList.indexOf(";")).matchAll(/"([^"]+)"/g)].map((match) => match[1]), words);
+  const macLinks = rust.match(/const ACTING_LINKS: &str = "([^"]*)"/s)[1].replace(/\\\n/g, "");
+  assert.equal(macLinks, cppString(shared, "kActingLinks"));
+  for (const word of ["logout", "signout", "delete", "vote", "nonce", "cart", "pay"]) assert.ok(words.includes(word), word);
+  for (const mark of ["[download]", "[onclick]", "[rel~='nofollow'i]", "[data-method]"]) assert.ok(macLinks.includes(mark), mark);
+  assert.match(linux, /MergeLinuxFeaturesUnlessListed\(command, kEnableFeaturesSwitch,\s*ardia::desktop_link_preload::Feature\(\),\s*kDisableFeaturesSwitch\)/);
+  const enable = /AddDefaultEnabledFeatures\(command_line,\s*ardia::desktop_link_preload::Feature\(\)\)/;
+  assert.match(body(main, "void AddLaunchSwitches("), enable, "the GPUI host launch preloads links");
+  assert.match(body(main, "void BeforeWebUIChromeMain("), enable, "the WebUI shell launch preloads links");
+});
+
 test("a page script Windows compiles is one of the optimized shared copies, never a stale fork", () => {
   const root = new URL("../src/ardia/win/", import.meta.url);
   const files = readdirSync(root, { recursive: true }).filter((name) => name.endsWith("BUILD.gn"));

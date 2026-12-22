@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "ardia/desktop/ac_desktop_link_preload_policy.h"
 #include "ardia/desktop/ac_desktop_memory_policy.h"
 #include "ardia/linux/ac_linux_app_launch_policy.h"
 #include "ardia/linux/ac_linux_cast_core.h"
@@ -541,6 +542,9 @@ void InitializeLinuxLaunchConfig() {
   MergeLinuxFeatures(command, kEnableFeaturesSwitch, kV8HighPriorityFeatures);
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
                                  kCanvasDeferredFlushFeature,
+                                 kDisableFeaturesSwitch);
+  MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
+                                 ardia::desktop_link_preload::Feature(),
                                  kDisableFeaturesSwitch);
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);
   MergeLinuxFeaturesUnlessListed(command, kDisableFeaturesSwitch,

@@ -1,5 +1,6 @@
 mod allow_origins;
 mod js_flags;
+mod link_preload;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -115,6 +116,7 @@ impl LaunchOptions {
             "--disable-stack-profiler".into(),
             format!("--disable-features={DISABLED_FEATURES}"),
             format!("--enable-features={ENABLED_FEATURES}"),
+            format!("--enable-features={}", link_preload::feature()),
             self.tab_freezing_switch(),
             self.unfocused_full_screen_switch(),
             "--profile-directory=Default".into(),
