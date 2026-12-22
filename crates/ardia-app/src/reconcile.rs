@@ -7706,16 +7706,23 @@ mod tests {
             h.pump_all();
             assert_eq!(h.show_calls(), Vec::<Value>::new(), "{backend:?}");
 
-            h.app.dispatch_action(Action::CloseTab { tab: second }).unwrap();
+            h.app
+                .dispatch_action(Action::CloseTabs {
+                    tabs: vec![second],
+                    last_closes_window: false,
+                })
+                .unwrap();
             h.pump_all();
             let shows = h.show_calls();
             assert_eq!(shows.last().unwrap()["key"], first, "{backend:?}");
             assert_eq!(shows.last().unwrap()["visible"], json!(true), "{backend:?}");
 
             h.slots(Vec::new());
-            open("ardia://settings");
+            open("ardia://history");
             assert!(
-                h.show_calls().iter().all(|show| show["visible"] == json!(false)),
+                h.show_calls()
+                    .iter()
+                    .all(|show| show["visible"] == json!(false)),
                 "{backend:?}: a page Ardia draws itself never gets a web page over it"
             );
         }
