@@ -327,12 +327,12 @@ pub fn recent_reload_count(system: &SystemState) -> usize {
     let busy = system.on_battery
         || system.low_power_mode
         || system.memory_pressure != MemoryPressure::Normal;
-    let gib = system.physical_memory as f64 / GIB;
+    let installed_gib = (system.physical_memory as f64 / GIB).ceil();
     match () {
         _ if busy => 0,
-        _ if gib >= 32.0 => 4,
-        _ if gib >= 16.0 => 3,
-        _ if gib >= 8.0 => 1,
+        _ if installed_gib >= 32.0 => 4,
+        _ if installed_gib >= 16.0 => 3,
+        _ if installed_gib >= 8.0 => 1,
         _ => 0,
     }
 }
@@ -2193,6 +2193,17 @@ pub(crate) mod tests {
         assert_eq!(recent_reload_count(&system(24)), 3);
         assert_eq!(recent_reload_count(&system(8)), 1);
         assert_eq!(recent_reload_count(&system(4)), 0);
+        for (installed, tabs) in [(32, 4), (16, 3), (8, 1)] {
+            let reported = SystemState {
+                physical_memory: (installed << 30) - (400 << 20),
+                ..SystemState::default()
+            };
+            assert_eq!(
+                recent_reload_count(&reported),
+                tabs,
+                "Windows and Linux report {installed} GB without what the firmware keeps"
+            );
+        }
         let unplugged = SystemState {
             on_battery: true,
             ..system(48)
