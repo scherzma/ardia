@@ -1,6 +1,7 @@
 use crate::common::{World, check_invariants};
 use ardia_state::actions::Action;
 use ardia_state::model::{Orientation, TabPage};
+use ardia_state::settings::SettingsPatch;
 use ardia_state::{TabId, WindowId};
 use std::collections::HashSet;
 use std::sync::Arc;
