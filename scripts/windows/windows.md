@@ -65,7 +65,14 @@ move the folder, until that quit is committed on the channel the file was verifi
 /relaunch=1`, before the profile writers drain. A quit that ends without quitting (the engine's `quitCancelled` too, which `main.cc` sends when a page
 or download keeps Chromium from closing), any other quit or a channel switch drops it. Every packaged build ships the
 engine `prebuilt.json` pins, which sends `quitCancelled`, so the installer never starts before Chromium has agreed to
-quit. An installer Windows refuses to start leaves a note in the update settings, and the next launch says so in a
+quit. Once the file is verified, the update worker also runs it once with `/prepare=1`, below normal priority, while
+Ardia is still open: it unpacks the new version into `Next` in the install folder and maps every `.exe` and `.dll`
+there as code, so Windows Defender scans them then rather than on the first launch. At quit the installer swaps
+those files in by renaming, which keeps the scan, and puts the earlier ones back if a rename fails. When
+`Next\ardia-ahead-files.txt` isn't for this version, or any file is missing, extra or another size, it unpacks everything
+as before. The list moves into the install folder, so the uninstaller knows the files that setup never copied.
+`/prepare=1` always goes with `/relaunch=1`: an installer from before it then waits for Ardia and stops, and never
+closes it. An installer Windows refuses to start leaves a note in the update settings, and the next launch says so in a
 toast. It never starts while
 Windows is ending the session (`SM_SHUTTINGDOWN`). `Ardia.iss` waits up to 30 s for Ardia to exit, stops without changing
 anything when it is still running or another program keeps its files from being replaced, and otherwise installs and

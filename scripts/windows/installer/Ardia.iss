@@ -50,13 +50,14 @@ Source: "{#RetiredList}"; DestName: "retired-shell.txt"; Flags: dontcopy
 #ifdef KeptList
 Source: "{#KeptList}"; DestName: "kept-files.txt"; Flags: dontcopy
 #endif
-Source: "{#Source}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "{#Icon}"; DestDir: "{app}"; DestName: "Ardia.ico"; Flags: ignoreversion
+Source: "{#Source}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion; Check: FilesNotTaken
+Source: "{#Icon}"; DestDir: "{app}"; DestName: "Ardia.ico"; Flags: ignoreversion; Check: FilesNotTaken
 #ifdef ShellManifest
-Source: "{#ShellManifest}"; DestDir: "{app}"; DestName: "ardia-{#Shell}-files.txt"; Flags: ignoreversion
+Source: "{#ShellManifest}"; DestDir: "{app}"; DestName: "ardia-{#Shell}-files.txt"; Flags: ignoreversion; Check: FilesNotTaken
 #endif
 
 [UninstallDelete]
+Type: filesandordirs; Name: "{app}\Next"
 Type: files; Name: "{app}\debug.log"
 Type: dirifempty; Name: "{app}"
 
@@ -190,11 +191,141 @@ begin
   WizardForm.PreparingNoRadio.Checked := True;
 end;
 
+var
+  FilesTaken: Boolean;
+
+function FilesNotTaken: Boolean;
+begin
+  Result := not FilesTaken;
+end;
+
+function UnpackAheadAsked: Boolean;
+begin
+  Result := ExpandConstant('{param:prepare|0}') = '1';
+end;
+
+const
+  AheadList = 'ardia-ahead-files.txt';
+  EarlierName = 'Earlier';
+
+function AheadFolder: String;
+begin
+  Result := ExpandConstant('{app}\Next');
+end;
+
+function AheadStamp: String;
+begin
+  Result := '{#Version} {#Cpu}';
+end;
+
+function ReadAheadList(Path: String; var Lines: TArrayOfString): Boolean;
+begin
+  Result := FileExists(Path) and LoadStringsFromFile(Path, Lines);
+  if Result then
+    Result := GetArrayLength(Lines) > 1;
+end;
+
+function AheadIsThisBuild(var Lines: TArrayOfString): Boolean;
+begin
+  Result := ReadAheadList(AheadFolder + '\' + AheadList, Lines);
+  if Result then
+    Result := Lines[0] = AheadStamp;
+end;
+
+function CreateFileMapping(Handle, Security, Protect, High, Low, Name: Cardinal): Cardinal;
+  external 'CreateFileMappingW@kernel32.dll stdcall';
+
+procedure MapAsProgram(Path: String);
+var
+  Handle, Mapping: Cardinal;
+begin
+  Handle := CreateFile(Path, $A0000000, 1, 0, 3, $80, 0);
+  if Handle = $FFFFFFFF then Exit;
+  Mapping := CreateFileMapping(Handle, 0, $1000020, 0, 0, 0);
+  if Mapping <> 0 then CloseHandle(Mapping);
+  CloseHandle(Handle);
+end;
+
+procedure ListAhead(Root, Inside: String; Lines: TStringList);
+var
+  Found: TFindRec;
+begin
+  if not FindFirst(Root + '\' + Inside + '*', Found) then Exit;
+  try
+    repeat
+      if (Found.Name = '.') or (Found.Name = '..') or (Inside + Found.Name = AheadList) then Continue;
+      if (Found.Attributes and $400) <> 0 then
+        Lines.Add('link|' + Inside + Found.Name)
+      else if (Found.Attributes and $10) <> 0 then
+        ListAhead(Root, Inside + Found.Name + '\', Lines)
+      else
+        Lines.Add(IntToStr(Found.SizeLow) + '|' + Inside + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+procedure MapPrograms(Root: String; Lines: TStringList);
+var
+  I: Integer;
+  Name, Extension: String;
+begin
+  for I := 0 to Lines.Count - 1 do
+  begin
+    Name := Copy(Lines[I], Pos('|', Lines[I]) + 1, Length(Lines[I]));
+    Extension := Lowercase(ExtractFileExt(Name));
+    if (Extension = '.dll') or (Extension = '.exe') then
+      MapAsProgram(Root + '\' + Name);
+  end;
+end;
+
+function UnpackAhead: String;
+var
+  Unpacked: String;
+  Known: TArrayOfString;
+  Lines: TStringList;
+begin
+  Result := 'Ardia is ready to update.';
+  if AheadIsThisBuild(Known) then
+  begin
+    Log('Update: the files of {#Version} are already unpacked');
+    Exit;
+  end;
+  if not FileExists(ExpandConstant('{app}\Ardia.exe')) then
+  begin
+    Result := 'Ardia is not installed here, so nothing was unpacked ahead.';
+    Exit;
+  end;
+  DelTree(AheadFolder, True, True, True);
+  ExtractTemporaryFiles('{app}\*');
+  Unpacked := ExpandConstant('{tmp}') + '\{app}';
+  Lines := TStringList.Create;
+  try
+    ListAhead(Unpacked, '', Lines);
+    MapPrograms(Unpacked, Lines);
+    Lines.Sort;
+    Lines.Insert(0, AheadStamp);
+    Lines.SaveToFile(Unpacked + '\' + AheadList);
+    if RenameFile(Unpacked, AheadFolder) then
+      Log('Update: ' + IntToStr(Lines.Count - 1) + ' files of {#Version} wait in ' + AheadFolder)
+    else
+      Result := 'The unpacked update could not be moved beside Ardia.';
+  finally
+    Lines.Free;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Waited: Integer;
 begin
   Result := '';
+  if UnpackAheadAsked then
+  begin
+    Result := UnpackAhead;
+    Exit;
+  end;
   if not RelaunchAsked then Exit;
   Waited := 0;
   while AppBlocksUpdate and (Waited < 30000) do
@@ -629,6 +760,166 @@ begin
   end;
 end;
 
+function MoveFileEx(Existing, Replaced: String; Flags: Cardinal): Boolean;
+  external 'MoveFileExW@kernel32.dll stdcall';
+
+function SplitAhead(Line: String; var Size: Integer; var Entry: String): Boolean;
+var
+  Bar: Integer;
+begin
+  Bar := Pos('|', Line);
+  Size := StrToIntDef(Copy(Line, 1, Bar - 1), -1);
+  Entry := Copy(Line, Bar + 1, Length(Line));
+  Result := (Bar > 1) and (Size >= 0) and ExactEntryValid(Entry);
+end;
+
+function AheadIsWhole(Lines: TArrayOfString): Boolean;
+var
+  Present: TStringList;
+  I: Integer;
+begin
+  Present := TStringList.Create;
+  try
+    ListAhead(AheadFolder, '', Present);
+    Present.Sort;
+    Result := Present.Count = GetArrayLength(Lines) - 1;
+    I := 0;
+    while Result and (I < Present.Count) do
+    begin
+      Result := Present[I] = Lines[I + 1];
+      I := I + 1;
+    end;
+  finally
+    Present.Free;
+  end;
+  if not Result then
+    Log('Update: the unpacked files are not as they were left, so everything is unpacked again');
+end;
+
+procedure ListTop(Folder: String; Names: TStringList);
+var
+  Found: TFindRec;
+begin
+  if not FindFirst(Folder + '\*', Found) then Exit;
+  try
+    repeat
+      if (Found.Name <> '.') and (Found.Name <> '..') and (CompareText(Found.Name, AheadList) <> 0) then
+        Names.Add(Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function MoveEntry(Source, Target, Name: String): Boolean;
+begin
+  Result := MoveFileEx(Source + '\' + Name, Target + '\' + Name, 0);
+  if not Result then
+    Log('Update: ' + Name + ' could not be moved to ' + Target + ' (' + IntToStr(DLLGetLastError) + ')');
+end;
+
+function SwapAheadInto(Folder: String): Boolean;
+var
+  Names: TStringList;
+  Earlier: String;
+  I, Done: Integer;
+begin
+  Result := False;
+  Earlier := AheadFolder + '\' + EarlierName;
+  Names := TStringList.Create;
+  try
+    ListTop(AheadFolder, Names);
+    if not CreateDir(Earlier) then Exit;
+    Done := 0;
+    Result := True;
+    while Result and (Done < Names.Count) do
+    begin
+      if FileOrDirExists(Folder + '\' + Names[Done]) then
+        Result := MoveEntry(Folder, Earlier, Names[Done]);
+      if Result then
+      begin
+        Result := MoveEntry(AheadFolder, Folder, Names[Done]);
+        Done := Done + 1;
+      end;
+    end;
+    if Result then Exit;
+    for I := Done - 1 downto 0 do
+    begin
+      if FileOrDirExists(Folder + '\' + Names[I]) and not FileOrDirExists(AheadFolder + '\' + Names[I]) then
+        MoveEntry(Folder, AheadFolder, Names[I]);
+      if FileOrDirExists(Earlier + '\' + Names[I]) then
+        MoveEntry(Earlier, Folder, Names[I]);
+    end;
+    Log('Update: put the earlier files back, so everything is unpacked again');
+  finally
+    Names.Free;
+  end;
+end;
+
+procedure RemoveAheadFiles(Folder: String; Lines: TArrayOfString; Current: TStringList);
+var
+  I, Size: Integer;
+  Entry: String;
+  Removed, Failed: TStringList;
+begin
+  Removed := TStringList.Create;
+  Failed := TStringList.Create;
+  try
+    for I := 1 to GetArrayLength(Lines) - 1 do
+      if SplitAhead(Lines[I], Size, Entry) and (Current.IndexOf(Entry) < 0) then
+        RemoveOwnedFile(Folder, Entry, Removed, Failed);
+    RemoveEmptyFolders(Folder, Removed);
+  finally
+    Removed.Free;
+    Failed.Free;
+  end;
+end;
+
+procedure TakeAheadFiles;
+var
+  Folder, Entry: String;
+  Lines, Earlier: TArrayOfString;
+  Current: TStringList;
+  I, Size: Integer;
+begin
+  Folder := ExpandConstant('{app}');
+  if not AheadIsThisBuild(Lines) then Exit;
+  if IsReparsePoint(Folder) or IsReparsePoint(AheadFolder) or not AheadIsWhole(Lines) then Exit;
+  if not SwapAheadInto(Folder) then Exit;
+  FilesTaken := True;
+  Log('Update: moved ' + IntToStr(GetArrayLength(Lines) - 1) + ' unpacked files into place');
+  Current := TStringList.Create;
+  try
+    for I := 1 to GetArrayLength(Lines) - 1 do
+      if SplitAhead(Lines[I], Size, Entry) then
+        Current.Add(Entry);
+    Current.Sorted := True;
+    if ReadAheadList(Folder + '\' + AheadList, Earlier) then
+      RemoveAheadFiles(Folder, Earlier, Current);
+  finally
+    Current.Free;
+  end;
+  if not MoveFileEx(AheadFolder + '\' + AheadList, Folder + '\' + AheadList, 1) then
+    Log('Update: the list of moved files could not be kept, so the uninstaller will not know them');
+end;
+
+procedure RemoveAheadFilesAtUninstall;
+var
+  Folder: String;
+  Lines: TArrayOfString;
+  None: TStringList;
+begin
+  Folder := ExpandConstant('{app}');
+  if IsReparsePoint(Folder) or not ReadAheadList(Folder + '\' + AheadList, Lines) then Exit;
+  None := TStringList.Create;
+  try
+    RemoveAheadFiles(Folder, Lines, None);
+  finally
+    None.Free;
+  end;
+  DeleteFile(Folder + '\' + AheadList);
+end;
+
 procedure NoteInstalledShells;
 var
   Folder: String;
@@ -678,9 +969,15 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
 #ifdef RetiredList
   if CurStep = ssInstall then
-    NoteInstalledShells
+  begin
+    NoteInstalledShells;
+    TakeAheadFiles;
+  end
   else if CurStep = ssPostInstall then
+  begin
     RemoveFilesNoLongerShipped;
+    DelTree(AheadFolder, True, True, True);
+  end;
 #endif
   if CurStep = ssPostInstall then
     UpdateLoginItems;
@@ -690,6 +987,9 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
+#ifdef RetiredList
+    RemoveAheadFilesAtUninstall;
+#endif
     if LoginItemLaunchesThisArdia('{#LoginItemName}') then
       ForgetLoginItem('{#LoginItemName}');
     if LoginItemLaunchesThisArdia('{#RetiredLoginItemName}') then

@@ -17,7 +17,10 @@ use sha2::{Digest, Sha256};
 use crate::desktop_update_worker::{SignedAsset, download_signed, prune_entries};
 use crate::net::{NetError, Transport};
 use crate::updater::lifecycle::{self, DesktopBackend, UpdateInstaller};
+use installer_process::spawn_installer;
 
+mod ahead;
+mod installer_process;
 mod settings;
 
 #[cfg(test)]
@@ -535,14 +538,22 @@ impl Held {
     }
 
     pub fn run(self) -> Result<(), Failure> {
-        let started = spawn_installer(&self.run_path);
+        let started = spawn_installer(&self.run_path, &INSTALLER_ARGS, false);
         drop(self.file);
         drop(self.folder);
-        started.map_err(|error| Failure::Launch(error.to_string()))
+        started
+            .map(drop)
+            .map_err(|error| Failure::Launch(error.to_string()))
     }
 }
 
-pub fn hold(ready: &Ready, channel: UpdateChannel) -> Result<Held, Failure> {
+struct Verified {
+    folder: File,
+    file: File,
+    run_path: PathBuf,
+}
+
+fn open_verified(ready: &Ready) -> Result<Verified, Failure> {
     let parent = ready.path.parent().ok_or(Failure::Checksum)?;
     let folder = open_folder_held(parent).map_err(|_| Failure::Checksum)?;
     if !plain_folder(&folder) {
@@ -553,6 +564,19 @@ pub fn hold(ready: &Ready, channel: UpdateChannel) -> Result<Held, Failure> {
         return Err(Failure::Checksum);
     }
     let run_path = child_of(&folder, &file, &ready.path).ok_or(Failure::Checksum)?;
+    Ok(Verified {
+        folder,
+        file,
+        run_path,
+    })
+}
+
+pub fn hold(ready: &Ready, channel: UpdateChannel) -> Result<Held, Failure> {
+    let Verified {
+        folder,
+        file,
+        run_path,
+    } = open_verified(ready)?;
     Ok(Held {
         folder,
         file,
@@ -758,33 +782,6 @@ fn describe_net(error: &NetError) -> String {
     }
 }
 
-#[cfg(windows)]
-fn spawn_installer(path: &Path) -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
-    let start = |flags: u32| {
-        Command::new(path)
-            .args(INSTALLER_ARGS)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(flags)
-            .spawn()
-    };
-    start(CREATE_BREAKAWAY_FROM_JOB)
-        .or_else(|_| start(0))
-        .map(drop)
-}
-
-#[cfg(not(windows))]
-fn spawn_installer(_path: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "the Windows installer runs only on Windows",
-    ))
-}
-
 #[derive(Clone)]
 pub struct WindowsInstaller {
     install: Install,
@@ -827,7 +824,9 @@ impl UpdateInstaller for WindowsInstaller {
         downloads: &Path,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<Ready, Failure> {
-        download_with_progress(transport, &self.feed, offer, downloads, progress)
+        let ready = download_with_progress(transport, &self.feed, offer, downloads, progress)?;
+        ahead::unpack_or_note(&self.install, &ready);
+        Ok(ready)
     }
 
     fn version(offer: &Offer) -> &str {

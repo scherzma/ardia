@@ -3795,6 +3795,18 @@ test("Windows upgrades short-circuit matching rows and still look up reordered o
   assert.match(check, /\$previous\[0\], \$previous\[-1\] = \$previous\[-1\], \$previous\[0\][\s\S]*the upgrade over a locked legacy asset[\s\S]*foreach \(\$path in \$previous\)[\s\S]*the upgrade after the legacy asset unlocked/);
 });
 
+test("Windows unpacks an update ahead where the app looks for it", () => {
+  const app = repoFile("crates/ardia-app/src/windows_updates/ahead.rs");
+  const template = repoFile("scripts/windows/installer/Ardia.iss");
+  const named = (name) => app.match(new RegExp(`const ${name}: &str = "([^"]+)";`))?.[1];
+  assert.equal(named("UNPACK_ARG"), "/prepare=1");
+  assert.match(template, /ExpandConstant\('\{param:prepare\|0\}'\) = '1'/);
+  assert.ok(template.includes(`ExpandConstant('{app}\\${named("AHEAD_FOLDER")}')`));
+  assert.ok(template.includes(`AheadList = '${named("AHEAD_LIST")}';`));
+  assert.match(app, /format!\("\{\} \{\}", offer\.version, install\.cpu\.name\(\)\)/);
+  assert.match(template, /Result := '\{#Version\} \{#Cpu\}';/);
+});
+
 test("Windows skips installer compression only for unversioned runs", () => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
   for (const cpu of ["x64", "arm64"]) {

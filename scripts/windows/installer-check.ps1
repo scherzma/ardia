@@ -261,6 +261,31 @@ try {
   Write-Host "installer-check: a locked legacy asset keeps its retry record and goes with the next upgrade"
 
   Check-UpdateWhileFilesAreOpen (Resolve-Path -LiteralPath $Setup).Path
+  $ahead = Join-Path $folder "Next"
+  $aheadList = Join-Path $folder "ardia-ahead-files.txt"
+  $engine = Join-Path $folder "chrome.dll"
+  $setupPath = (Resolve-Path -LiteralPath $Setup).Path
+  $unpackTime = [Diagnostics.Stopwatch]::StartNew()
+  $unpack = Start-Process -FilePath $setupPath -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=1", "/prepare=1" -Wait -PassThru
+  Write-Host "installer-check: unpacking an update ahead took $($unpackTime.ElapsedMilliseconds) ms"
+  if ($unpack.ExitCode -eq 0) { throw "unpacking an update ahead went on to install it" }
+  if (-not (Test-Path -LiteralPath (Join-Path $ahead "ardia-ahead-files.txt") -PathType Leaf)) { throw "the installer left no unpacked update in $ahead" }
+  if (Test-Path -LiteralPath $aheadList) { throw "unpacking an update ahead already changed the install" }
+  $unpackedFile = & fsutil.exe file queryFileID (Join-Path $ahead "chrome.dll")
+  Invoke-Quietly $setupPath "the update that was unpacked ahead"
+  if (-not (Test-Path -LiteralPath $aheadList -PathType Leaf) -or -not $unpackedFile -or (& fsutil.exe file queryFileID $engine) -ne $unpackedFile) { throw "the update unpacked its files again instead of moving the ones already there" }
+  if (Test-Path -LiteralPath $ahead) { throw "the update left $ahead behind" }
+  $layoutProblems = Get-GpuiLayoutProblems $folder
+  if ($layoutProblems.Count) { throw "the update that was unpacked ahead is wrong: $($layoutProblems -join '; ')" }
+  $extraFile = "from-an-earlier-build.dll"
+  [System.IO.File]::WriteAllText((Join-Path $folder $extraFile), "earlier")
+  Add-Content -LiteralPath $aheadList -Value "7|$extraFile"
+  Start-Process -FilePath $setupPath -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=1", "/prepare=1" -Wait
+  Remove-Item -LiteralPath (Join-Path $ahead "icudtl.dat")
+  Invoke-Quietly $setupPath "the update whose unpacked files lost one"
+  if (-not (Test-Path -LiteralPath (Join-Path $folder "icudtl.dat") -PathType Leaf)) { throw "the update took an unpacked folder that had lost a file" }
+  if (Test-Path -LiteralPath $ahead) { throw "the update kept the damaged $ahead" }
+  Write-Host "installer-check: an update unpacked ahead is moved into place, and a damaged one is installed in full"
 
   Invoke-Quietly (Join-Path $folder "unins000.exe") "the uninstaller"
   $deadline = (Get-Date).AddSeconds(30)
