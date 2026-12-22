@@ -716,6 +716,12 @@ impl MockBrowserEngine {
         }
     }
 
+    pub fn unload_profile(&self, profile: EngineProfileId) {
+        if let Some(entry) = self.state.lock().profiles.get_mut(&profile) {
+            entry.info.destroyed = true;
+        }
+    }
+
     pub fn fail_profile_info(&self, profile: EngineProfileId, error: Option<EngineError>) {
         let mut state = self.state.lock();
         match error {

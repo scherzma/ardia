@@ -229,6 +229,29 @@ pub(crate) struct EscapeFacts {
 }
 
 impl Bridge {
+    pub(crate) fn place_pages(
+        &mut self,
+        window: &WindowId,
+        frames: Vec<(TabId, Rect)>,
+        holes: Vec<(TabId, ardia_engine::PageHole)>,
+    ) -> bool {
+        let same_holes = self
+            .page_holes
+            .get(window)
+            .map_or(holes.is_empty(), |known| known == &holes);
+        if self.page_slots.get(window) == Some(&frames) && same_holes {
+            return false;
+        }
+        self.ready.note_page_size(&frames);
+        self.page_slots.insert(window.clone(), frames);
+        if holes.is_empty() {
+            self.page_holes.remove(window);
+        } else {
+            self.page_holes.insert(window.clone(), holes);
+        }
+        true
+    }
+
     pub(crate) fn mark_chrome_recoverable(&mut self, window: WindowId, recoverable: bool) {
         if recoverable {
             self.chrome_recoverable.insert(window.clone());
@@ -308,6 +331,7 @@ pub struct Bridge {
     pub(crate) page_slot_retries: HashMap<WindowId, std::time::Instant>,
     pub(crate) busy_adoption_retry: bool,
     pub offscreen: crate::control_ops::offscreen::Offscreen,
+    pub(crate) ready: crate::ready_page::ReadyPages,
     pub(crate) relaunch: Option<crate::relaunch::RelaunchTarget>,
     pub(crate) gpu_access: crate::gpu_access::GpuAccess,
     pub(crate) middle_click_autoscroll_kept: Option<bool>,

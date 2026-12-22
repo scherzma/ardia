@@ -264,21 +264,9 @@ impl UiHost for AppCoordinator {
         } else {
             Vec::new()
         };
-        let mut bridge = self.bridge.lock();
-        let same_holes = bridge
-            .page_holes
-            .get(&window)
-            .map_or(holes.is_empty(), |known| known == &holes);
-        if bridge.page_slots.get(&window) == Some(&frames) && same_holes {
+        if !self.bridge.lock().place_pages(&window, frames, holes) {
             return;
         }
-        bridge.page_slots.insert(window.clone(), frames);
-        if holes.is_empty() {
-            bridge.page_holes.remove(&window);
-        } else {
-            bridge.page_holes.insert(window, holes);
-        }
-        drop(bridge);
         self.mark_dirty();
     }
 
@@ -1407,6 +1395,7 @@ impl UiHost for AppCoordinator {
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle) {
         crate::telemetry_events::mark_first_window();
         self.post(|c| c.release_approval_notices());
+        self.drop_unclaimed_ready_page();
         {
             let mut bridge = self.bridge.lock();
             bridge.gpui_requested.remove(&window_id);

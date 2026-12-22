@@ -719,6 +719,13 @@
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
     },
+    "keepReadyWithoutWindows": {
+      "macos": "not-applicable:macos-keeps-apps-running-without-windows",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
     "language": {
       "macos": "implemented",
       "windows": "implemented",

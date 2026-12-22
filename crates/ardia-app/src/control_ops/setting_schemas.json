@@ -36,6 +36,15 @@
   "synced": false
  },
  {
+  "key": "keepReadyWithoutWindows",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "separateDownloadFolders",
   "schema": {
    "type": "boolean"

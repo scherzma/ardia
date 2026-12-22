@@ -2928,7 +2928,7 @@ impl AppCoordinator {
     fn on_audio(&self, tab: EngineTabId, audible: bool, muted: bool) {
         self.note_engine_mute(tab, muted);
         let Some(state_tab) = self.engine_media_tab(tab) else {
-            return;
+            return self.drop_playing_ready_page(tab, audible);
         };
         self.dispatch_quietly(Action::UpdatePage {
             tab: state_tab,
